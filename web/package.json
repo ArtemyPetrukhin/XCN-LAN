@@ -1,0 +1,24 @@
+{
+  "name": "xcn-lan-web",
+  "version": "1.0.0",
+  "dependencies": {
+    "@remotion/player": "4.0.551",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "lucide-react": "0.562.0",
+    "playwright": "1.58.2",
+    "prettier": "3.8.1",
+    "qrcode.react": "4.2.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "remotion": "4.0.551",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "ws": "8.23.4"
+  },
+  "private": true,
+  "scripts": {
+    "check": "tsc",
+    "build": "tsc && vite build --target safari16"
+  }
+}

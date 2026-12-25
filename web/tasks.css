@@ -1,0 +1,229 @@
+.taskEditor h2,
+.taskField,
+.taskAdd,
+.taskMeta,
+.taskMeta span,
+.taskRow,
+.taskItem small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.taskEditor h2 svg,
+.taskAdd,
+.taskMeta,
+.taskItem small.mine,
+.taskRow[data-done="true"] .taskMark,
+button.taskMark:hover {
+  color: var(--accent);
+}
+.taskEditor p {
+  color: var(--secondary);
+  margin: -3px 0 10px;
+  line-height: 1.4;
+  font-size: 13px;
+}
+.taskFields {
+  display: grid;
+  gap: 6px;
+}
+.taskField {
+  padding-left: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.taskField:focus-within {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.taskField:has([aria-invalid="true"]),
+.taskEditor input[aria-invalid="true"] {
+  box-shadow: 0 0 0 1px var(--danger);
+}
+.taskField > span {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--secondary);
+  text-align: center;
+  width: 16px;
+}
+.taskField textarea {
+  flex: 1;
+  display: block;
+  resize: none;
+  background: none;
+  line-height: 1.35;
+  max-height: 145px;
+  padding: 11px 6px 11px 2px;
+}
+.taskField button,
+.taskMark,
+.taskRelease {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  min-height: 38px;
+  flex: none;
+  color: var(--secondary);
+  border-radius: 12px;
+}
+.taskField button:hover,
+.taskRelease:hover {
+  color: var(--danger);
+}
+.taskAdd {
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 42px;
+  padding: 5px 2px;
+}
+.taskEditor .primary {
+  margin-top: 10px;
+}
+.taskEditor .primary:disabled {
+  opacity: 1;
+  background: var(--selected) !important;
+  color: var(--secondary) !important;
+}
+.taskError {
+  color: var(--danger);
+  font-size: 14px;
+}
+.taskCard {
+  font-size: var(--size);
+  line-height: 1.3;
+}
+.taskMeta {
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 7px;
+}
+.taskMeta span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+  gap: 3px;
+  background: var(--tint);
+  padding: 3px 8px;
+  border-radius: 20px;
+}
+.taskCard .body {
+  font-weight: 640;
+  display: block;
+  font-size: calc(var(--size) + 2px);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.taskMeter {
+  height: 5px;
+  background: var(--selected);
+  margin: 11px 0 6px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.taskMeter span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.18s ease-out;
+}
+.taskCard ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.taskRow {
+  min-height: 49px;
+  gap: 6px;
+  padding: 6px 0;
+}
+.taskRow + .taskRow {
+  border-top: var(--edge);
+}
+.taskMark {
+  justify-items: start;
+}
+.taskRelease {
+  justify-items: end;
+}
+.taskRelease svg {
+  background: var(--selected);
+  width: 23px;
+  height: 23px;
+  padding: 4px;
+  border-radius: 50%;
+}
+.taskItem {
+  flex: 1;
+  font-size: max(14px, var(--size) - 1px);
+  overflow-wrap: anywhere;
+}
+.taskItem small {
+  gap: 4px;
+  font-size: 12px;
+  margin-top: 3px;
+  color: var(--secondary);
+}
+.taskItem small svg {
+  flex: none;
+}
+.taskRow[data-done="true"] .taskItem > span {
+  text-decoration: line-through;
+  color: var(--secondary);
+}
+.taskRow[data-done="true"] .taskMark svg {
+  fill: var(--accent);
+  stroke: var(--onAccent);
+}
+.taskTake {
+  font-size: 13px;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 20px;
+  min-height: 32px;
+  padding: 6px 13px;
+  font-weight: 610;
+  flex: none;
+}
+.taskTake:hover {
+  background: var(--accent);
+  color: var(--onAccent);
+}
+.bubble.withTasks > .time {
+  margin-top: 0;
+}
+@media (max-width: 740px), (pointer: coarse) {
+  .taskField button,
+  .taskAdd,
+  .taskMark,
+  .taskRelease {
+    min-height: 44px;
+  }
+  .taskMark,
+  .taskRelease {
+    width: 40px;
+  }
+  .taskTake {
+    position: relative;
+    min-height: 35px;
+  }
+  .taskTake:after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
+  }
+  .taskRow {
+    gap: 4px;
+    padding: 4px 0;
+  }
+}
+@media (max-width: 355px) {
+  .taskMeta {
+    font-size: 12px;
+  }
+  .taskTake {
+    padding: 5px 10px;
+  }
+}
