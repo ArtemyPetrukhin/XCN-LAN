@@ -7,10 +7,11 @@ import (
 )
 
 type Peer struct {
-	uid, key, room string
-	ws             *websocket.Conn
-	events         chan D
-	last           time.Time
+	uid, key, room, device string
+	ws                     *websocket.Conn
+	events                 chan D
+	pending                chan struct{}
+	last                   time.Time
 }
 
 func (p *Peer) push(m D) {
@@ -28,9 +29,14 @@ func (s *Server) online(u string) bool {
 	}
 	return false
 }
-func (s *Server) invalidate() {
-	for p := range s.peers {
-		p.push(D{"op": "sync"})
+func (s *Server) invalidate() { s.notifyChanges(nil) }
+
+// A pending sync already covers every committed change. Use a dedicated
+// slot so a burst of messages cannot fill the ephemeral events queue.
+func (p *Peer) changed() {
+	select {
+	case p.pending <- struct{}{}:
+	default:
 	}
 }
 func (s *Server) active(key string) string {
@@ -46,15 +52,22 @@ func (s *Server) closeRevoked() {
 	}
 }
 func (s *Server) socket(w http.ResponseWriter, r *http.Request, key string) {
-	uid := s.active(key)
-	need(uid != "", 401, "Сессия недействительна")
+	uid, device := s.requestSession(w, r, key)
 	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	ws, e := up.Upgrade(w, r, nil)
 	if e != nil {
 		return
 	}
-	p := &Peer{uid: uid, key: key, ws: ws, events: make(chan D, 256)}
+	p := &Peer{uid: uid, device: device, key: key, ws: ws, events: make(chan D, 256), pending: make(chan struct{}, 1)}
 	s.mu.Lock()
+	// A revocation can commit while the WebSocket handshake is in progress.
+	// Check again under the same lock used for registering and revoking peers.
+	if s.active(key) != uid {
+		s.mu.Unlock()
+		ws.Close()
+		return
+	}
+	s.confirmClaim(key)
 	s.peers[p] = true
 	s.invalidate()
 	s.mu.Unlock()
@@ -75,8 +88,22 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, key string) {
 		defer ws.Close()
 		tick := time.NewTicker(18 * time.Second)
 		defer tick.Stop()
+		ready := p.pending
+		var wake <-chan time.Time
 		for {
 			select {
+			case <-ready:
+				// Leading signal is immediate. Under continuous traffic send one
+				// more snapshot at most every 32ms, with a guaranteed trailing edge.
+				ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				if ws.WriteJSON(D{"op": "sync"}) != nil {
+					return
+				}
+				ready = nil
+				wake = time.After(32 * time.Millisecond)
+			case <-wake:
+				wake = nil
+				ready = p.pending
 			case m, ok := <-p.events:
 				if !ok {
 					return
@@ -120,16 +147,45 @@ func (s *Server) allowed(u, r string, together bool) bool {
 func (p *Peer) presence(s *Server, r string) {
 	old := p.room
 	p.room = r
-	for b := range s.peers {
-		if b.uid == p.uid || b.room == "" {
-			continue
+	if old != r {
+		s.refreshPresence(old)
+	}
+	s.refreshPresence(r)
+}
+
+// A person might be reading on multiple devices or in multiple tabs.
+// Count users, not sockets, and recompute on leave as well as on join.
+func (s *Server) refreshPresence(room string) {
+	if room == "" {
+		return
+	}
+	var ready int
+	err := s.db.QueryRow(`SELECT sum(coalesce(json_extract(u.settings,'$.together'),0))
+ FROM rooms r JOIN members m ON r.id=m.room JOIN users u ON m.uid=u.id
+ WHERE r.id=? AND r.kind='direct' GROUP BY r.id`, room).Scan(&ready)
+	if err != nil {
+		return // No shared pointer in groups or saved messages.
+	}
+	active := make(map[string]bool)
+	for peer := range s.peers {
+		if peer.room == room {
+			active[peer.uid] = true
 		}
-		if b.room == old || b.room == r {
-			yes := r == b.room && s.allowed(b.uid, r, true) && s.allowed(p.uid, r, true)
-			b.push(D{"op": "together", "room": b.room, "value": yes})
-			if b.room == r {
-				p.push(D{"op": "together", "room": r, "value": yes})
-			}
+	}
+	yes := ready == 2 && len(active) == 2
+	for peer := range s.peers {
+		if peer.room == room {
+			peer.push(D{"op": "together", "room": room, "value": yes})
+		}
+	}
+}
+
+func (s *Server) refreshUserPresence(uid string) {
+	seen := make(map[string]bool)
+	for peer := range s.peers {
+		if peer.uid == uid && !seen[peer.room] {
+			seen[peer.room] = true
+			s.refreshPresence(peer.room)
 		}
 	}
 }
@@ -147,6 +203,14 @@ func (s *Server) event(p *Peer, a D) {
 	}
 	if (op != "typing" && op != "wave") || r != p.room || !s.allowed(p.uid, r, op == "wave") {
 		return
+	}
+	if op == "typing" {
+		// Another device can turn this off before the sender receives sync.
+		var typing int
+		err := s.db.QueryRow("SELECT coalesce(json_extract(settings,'$.typing'),1) FROM users WHERE id=?", p.uid).Scan(&typing)
+		if err != nil || typing != 1 {
+			return
+		}
 	}
 	x, _ := a["x"].(float64)
 	if x < 0 || x > 1 {

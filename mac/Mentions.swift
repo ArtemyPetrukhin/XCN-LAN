@@ -36,6 +36,10 @@ extension Model {
   }
 
   func openMention(_ url: URL, item: Obj) -> OpenURLAction.Result {
+    if localMessageAddress(url) {
+      followMessageAddress(url)
+      return .handled
+    }
     guard url.scheme == "xcn-person" else { return .systemAction }
     let uid = url.lastPathComponent
     guard let ids = item["mentions"] as? [String], ids.contains(uid), !user(uid).isEmpty else {

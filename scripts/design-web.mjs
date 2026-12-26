@@ -240,6 +240,23 @@ try {
         Promise.all(images.map((image) => image.decode())),
       );
     assert.equal(await desktop.locator(".wallChoices img").count(), 4);
+    assert(
+      await desktop
+        .locator(".wallChoices img")
+        .evaluateAll((nodes) =>
+          nodes.every(
+            (node) =>
+              node.naturalWidth === 420 &&
+              node.getAttribute("src").startsWith("/preview-wall-"),
+          ),
+        ),
+    );
+    const art = await desktop
+      .locator(".dialog")
+      .evaluate((node) => getComputedStyle(node).backgroundImage);
+    assert(
+      art.includes("/wall-" + kind + ".jpg") && !art.includes("/preview-wall-"),
+    );
     const preview = dialog(desktop).locator(".designPreview");
     assert.equal(await preview.getAttribute("data-motion-fx"), effect);
     await motionFrames(preview, effect);
@@ -266,6 +283,10 @@ try {
       return count / 2500;
     });
   await desktop.mouse.move(5, 5);
+  // Closing the preview resumes at its original frame. A moving firefly
+  // can briefly occupy the sample patch even with the pointer elsewhere.
+  for (let i = 0; i < 30 && (await lit()) >= 0.5; i++)
+    await desktop.waitForTimeout(90);
   assert((await lit()) < 0.5);
   await desktop.mouse.move(
     patch.x + patch.width / 2,
@@ -395,7 +416,7 @@ try {
     interact = controls.getByRole("switch", { name: "Отклик на курсор" });
   assert.equal(await amount.inputValue(), "6");
   assert(await interact.isChecked());
-  await button(controls, "Нет").click();
+  await button(controls, "Без движения").click();
   assert.equal(await desktop.locator(".liveWallpaper").count(), 0);
   await button(controls, "Сияние").click();
   await button(controls, "Медленно").click();

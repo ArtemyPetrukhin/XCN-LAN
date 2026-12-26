@@ -12,10 +12,170 @@ const native = spawn(process.env.XCN_WORK + "/ХСН.app/Contents/MacOS/XCN", []
 });
 const done = once(native, "exit");
 const lines = createInterface({ input: native.stdout });
-let browser, peer, peerDone;
+let browser, peer, peerDone, participant, linkPage;
 try {
   for await (const line of lines) {
+    if (line === "PREPARE device link") {
+      linkPage = await browser.newPage({
+        isMobile: true,
+        viewport: { width: 375, height: 667 },
+      });
+      linkPage.setDefaultTimeout(6600);
+      await linkPage.goto(new URL("/#link", participant.url()).href);
+      await linkPage.evaluate(async () => {
+        const { node } = await (await fetch("/health")).json();
+        const res = await fetch("/api/v1", {
+          method: "POST",
+          headers: { "X-XCN": node, "Content-Type": "application/json" },
+          body: JSON.stringify({ op: "join", link: true, nick: "vera" }),
+        });
+        if (!res.ok) throw Error("preliminary device request " + res.status);
+      });
+      await linkPage.getByPlaceholder("Ник", { exact: true }).fill("vera");
+      await linkPage.getByText("Запросить привязку", { exact: true }).click();
+      await linkPage.locator(".login .code").waitFor();
+      continue;
+    }
+    if (line.startsWith("DEVICE CODE ")) {
+      assert.equal(
+        await linkPage.locator(".login .code").textContent(),
+        line.slice("DEVICE CODE ".length),
+      );
+      await linkPage.locator("aside .chat").first().waitFor();
+      assert.equal(new URL(linkPage.url()).hash, "");
+      console.log(
+        "PASS Mac confirmed WebKit device, same link challenge on both screens",
+      );
+      continue;
+    }
+    if (line === "PREPARE linked room pin") {
+      const general = linkPage.locator("aside .chat").filter({
+        has: linkPage.getByText("Общий", { exact: true }),
+      });
+      await general.locator('[aria-label="Закреплённый чат"]').waitFor();
+      await linkPage.locator("nav").getByText("Настройки", { exact:true }).click();
+      await linkPage.locator(".row.profile").click();
+      await linkPage.waitForFunction(() => {
+        const photo = document.querySelector(".detail .avatar img");
+        return photo?.complete && photo.naturalWidth > 0;
+      });
+      await linkPage.getByRole("button", { name: "Удалить фото", exact: true }).click();
+      await linkPage.getByRole("button", { name: "Удалить", exact: true }).click();
+      await linkPage.locator(".detail .avatar img").waitFor({ state: "detached" });
+      await linkPage.getByRole("button", { name: "Назад", exact: true }).click();
+      console.log("PASS linked WebKit received Mac photo and removed it in profile");
+      await linkPage.getByText("Устройства", { exact:true }).click();
+      await linkPage.locator(".deviceRow.isCurrent").getByText("Рабочий браузер", { exact:true }).waitFor();
+      await linkPage.goto(new URL("/", participant.url()).href);
+      await general.locator('[aria-label="Закреплённый чат"]').waitFor();
+      await general.click({button:"right"});
+      await linkPage.getByRole("button", { name:"Открепить чат",exact:true }).click();
+      await general.locator('[aria-label="Закреплённый чат"]').waitFor({state:"hidden"});
+      console.log("PASS linked WebKit sees its Mac alias and pin, reloads and unpins the same group");
+      await linkPage.close();
+      continue;
+    }
     console.log(line);
+    if (
+      line === "PREPARE important notifications" ||
+      line === "PREPARE muted notifications"
+    ) {
+      await participant.evaluate(async (muted) => {
+        const { node } = await (await fetch("/health")).json();
+        const api = async (op, data = {}) => {
+          const res = await fetch("/api/v1", {
+            method: "POST",
+            headers: { "X-XCN": node, "Content-Type": "application/json" },
+            body: JSON.stringify({ op, ...data }),
+          });
+          if (!res.ok) throw Error(op + " failed " + res.status);
+          return res.json();
+        };
+        const { rooms, messages } = await api("sync");
+        const room = rooms.find(
+          (r) => r.title === "Кино под открытым небом",
+        ).id;
+        const thread = messages.find(
+          (m) => m.room === room && m.text === "Берём проектор",
+        ).seq;
+        let index = 0;
+        const send = (text, data = {}) =>
+          api("send", {
+            room,
+            text,
+            cid: "cinema-alerts-qa-" + Number(muted) + "-" + ++index,
+            ...data,
+          });
+        if (muted) await send("@vera, бегу", { thread });
+        else {
+          await send("Буду в семь");
+          await send("@vera, придержи место", { thread, silent: true });
+          await send("@vera, проектор нужен?", { thread });
+          await send("Принесу плед");
+        }
+      }, line === "PREPARE muted notifications");
+      continue;
+    }
+    if (line === "PREPARE unread threads" || line.startsWith("PREPARE incoming ")) {
+      await participant.evaluate(async (signal) => {
+        const { node } = await (await fetch("/health")).json();
+        async function api(op, payload = {}) {
+          const res = await fetch("/api/v1", {
+            method: "POST",
+            headers: { "X-XCN": node, "Content-Type": "application/json" },
+            body: JSON.stringify({ op, ...payload }),
+          });
+          if (!res.ok) throw Error(op + " " + (await res.text()));
+          return res.json();
+        }
+        const { owner, rooms } = await api("sync");
+        if (signal.startsWith("PREPARE incoming ")) {
+          const step = Number(signal.split(" ").at(-1));
+          const title = "По дороге к морю";
+          const room = step === 0
+            ? (await api("chat", { title, ids: [owner] })).id
+            : rooms.find((r) => r.title === title).id;
+          const range = [[1, 24], [25, 26], [27, 27]][step];
+          for (let n = range[0]; n <= range[1]; n++)
+            await api("send", {
+              room,
+              text: "Остановка " + n + "\nГде встречаемся?\nУ северного выхода.",
+              cid: "transcript-incoming-" + n,
+            });
+          return;
+        }
+        let { id: room } = await api("chat", {
+          title: "У кассы",
+          ids: [owner],
+        });
+        let index = 0;
+        const send = (text, thread = 0) =>
+          api("send", {
+            room,
+            text,
+            cid: "cinema-schedule-qa-" + ++index,
+            ...(thread ? { thread } : {}),
+          });
+        await send("Я на месте");
+        await send("Заходите с улицы");
+        await send("Занял очередь");
+        room = (await api("chat", { title: "Планы на выходные", ids: [owner] })).id;
+        await send("Афиша на выходные");
+        await send("Суббота свободна");
+        await send("@vera, забронируешь места?");
+        for (let n = 1; n <= 125; n++) await send("Сеанс № " + n);
+        await send("Обсудим после обеда");
+        room = (await api("chat", { title: "Вечер кино", ids: [owner] })).id;
+        const first = await send("Кто за комедию?");
+        const second = await send("Где встречаемся?");
+        await send("Я за!", first.seq);
+        await send("@vera, у входа", second.seq);
+        for (let n = 1; n <= 104; n++)
+          await send("Вариант " + n, second.seq);
+        await send("Двери открыты");
+      }, line);
+      continue;
+    }
     if (!line.startsWith("READY ")) continue;
     const url = line.slice(6);
     peer = spawn(process.env.XCN_WORK + "/ХСН.app/Contents/MacOS/XCN", [], {
@@ -40,11 +200,12 @@ try {
       await p.getByPlaceholder("Имя").fill(name);
       await p.getByPlaceholder("Ник").fill(nick);
       await p.getByText("Продолжить").click();
-      await p.getByText("Общий", { exact: true }).click();
+      await p.locator("aside .chat").getByText("Общий", { exact: true }).click();
       return p;
     }
     let a = await join("Лев Зорин", "lev"),
       b = await join("Яна Лебедева", "yana");
+    participant = a;
     async function send(p, s) {
       await p.getByPlaceholder("Сообщение", { exact: true }).fill(s);
       await p.getByRole("button", { name: "Отправить", exact: true }).click();

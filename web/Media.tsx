@@ -1,6 +1,13 @@
+import { stamp } from "./chatTime";
+import {
+  useClipDuration,
+  rememberDuration,
+  clearDurations,
+} from "./clipDuration";
 import React, {
   useState,
   useEffect,
+  useMemo,
   useRef,
   useSyncExternalStore,
 } from "react";
@@ -15,6 +22,8 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCw,
+  RotateCcw,
+  ArrowUpRight,
 } from "lucide-react";
 import {
   client as c,
@@ -25,19 +34,21 @@ import {
   snapshot,
 } from "./client";
 import "./media.css";
+import { useViewerBack } from "./viewer";
+import {
+  DocumentCard,
+  DocumentReader,
+  readableDocument,
+  isDocumentName,
+  maxDocumentBytes,
+} from "./DocumentReader";
 
 const seconds = (time: number) => {
   const n = Number.isFinite(time) ? Math.max(0, Math.floor(time)) : 0;
   return Math.floor(n / 60) + ":" + String(n % 60).padStart(2, "0");
 };
 const clamp = (n: number, l: number, h: number) => Math.min(h, Math.max(l, n));
-const shortDate = (m: Msg) =>
-  new Date(m.time).toLocaleString("ru", {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+const shortDate = (m: Msg) => stamp(m.time).compact;
 const account = (m: Msg) => c.user(m.uid)?.name || "Участник";
 const size = (m: Msg) =>
   m.size > 1048576
@@ -48,7 +59,12 @@ const fileIcon = (m: Msg) => (
     <File size={19} />
     <span>
       {m.filename}
-      <small>{size(m)}</small>
+      <small>
+        {size(m)}
+        {isDocumentName(m.filename) && m.size > maxDocumentBytes
+          ? " · Просмотр до 2 МБ"
+          : ""}
+      </small>
     </span>
     <Download size={17} />
   </a>
@@ -75,7 +91,17 @@ const listen = (f: () => void) => {
     listeners.delete(f);
   };
 };
-const useMedia = () => useSyncExternalStore(listen, () => version);
+// Inactive rows do not depend on timeupdate or seeking events.
+const useMedia = (file?: string) =>
+  useSyncExternalStore(listen, () =>
+    !file || current?.file === file ? version : -rate,
+  );
+export function pausePlayback(except?: HTMLMediaElement) {
+  if (audio !== except) audio.pause();
+  document.querySelectorAll("video, audio").forEach((el) => {
+    if (el instanceof HTMLMediaElement && el !== except) el.pause();
+  });
+}
 function release() {
   current = undefined;
   waveAbort?.abort();
@@ -122,6 +148,7 @@ const knownDuration = () =>
   Number.isFinite(audio.duration) && audio.duration > 0;
 audio.onloadedmetadata = () => {
   if (!current) return;
+  rememberDuration(audio.getAttribute("src"), audio.duration);
   if (knownDuration() && pending !== undefined) {
     audio.currentTime = pending * audio.duration;
     pending = undefined;
@@ -171,7 +198,7 @@ function play(m: Msg, fraction?: number) {
     return;
   }
   if (audio.ended) audio.currentTime = 0;
-  document.querySelectorAll("video").forEach((v) => v.pause());
+  pausePlayback(audio);
   audio.play().catch((e) => {
     if (current?.file === m.file && e.name !== "AbortError")
       say(
@@ -180,11 +207,37 @@ function play(m: Msg, fraction?: number) {
   });
   invalidate();
 }
-function AudioCard({ m, compact = false }: { m: Msg; compact?: boolean }) {
-  useMedia();
+function Skip({ seconds: delta }: { seconds: -10 | 10 }) {
+  const Icon = delta > 0 ? RotateCw : RotateCcw;
+  const label = delta > 0 ? "Вперёд на 10 секунд" : "Назад на 10 секунд";
+  return (
+    <button
+      className="voiceSkip"
+      title={label}
+      aria-label={label}
+      onClick={() => {
+        if (current && knownDuration())
+          play(
+            current,
+            clamp((audio.currentTime + delta) / audio.duration, 0, 1),
+          );
+      }}
+    >
+      <Icon size={21} aria-hidden />
+      <span aria-hidden>10</span>
+    </button>
+  );
+}
+type PlaybackLink = { reveal?: (recording: Msg) => void };
+function AudioCard({ m, reveal }: { m: Msg } & PlaybackLink) {
+  const compact = !!reveal;
+  useMedia(m.file);
   const active = current?.file === m.file,
     running = active && !audio.paused;
-  const [duration, D] = useState(0);
+  const [card, duration] = useClipDuration(
+    fileURL(m.file, true),
+    !compact && !active,
+  );
   const real = active && knownDuration() ? audio.duration : duration;
   const t = active ? audio.currentTime : 0;
   const fraction =
@@ -194,23 +247,22 @@ function AudioCard({ m, compact = false }: { m: Msg; compact?: boolean }) {
         ? clamp(t / real, 0, 1)
         : 0;
   const hasWave = active && !!peaks.length;
+  const skip = compact && real > 10;
+  const room = compact
+    ? m.room === c.me
+      ? "Избранное"
+      : c.title(c.chat(m.room))
+    : "";
+  const from = compact ? (m.uid === c.me ? "Вы" : account(m)) : "";
+  const caption =
+    from === room ? from : [from, room].filter(Boolean).join(" · ");
   return (
     <div
+      ref={card}
       className={"voiceCard" + (compact ? " miniVoice" : "")}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {!compact && !active && (
-        <audio
-          hidden
-          preload="metadata"
-          src={fileURL(m.file, true)}
-          onLoadedMetadata={(e) => {
-            if (Number.isFinite(e.currentTarget.duration))
-              D(e.currentTarget.duration);
-          }}
-        />
-      )}
       <button
         className="playVoice"
         onClick={() => play(m)}
@@ -222,6 +274,7 @@ function AudioCard({ m, compact = false }: { m: Msg; compact?: boolean }) {
           <Play size={18} fill="currentColor" />
         )}
       </button>
+      {skip && <Skip seconds={-10} />}
       <div className="voiceCenter">
         <div
           className="voiceSeek"
@@ -251,13 +304,31 @@ function AudioCard({ m, compact = false }: { m: Msg; compact?: boolean }) {
           />
         </div>
         <div className="voiceInfo">
+          {reveal && (
+            <button
+              className="voiceSource"
+              title={caption}
+              aria-label={"К записи · " + caption}
+              disabled={!c.aroundAPI || !c.connected}
+              onClick={() => reveal(m)}
+            >
+              <span>
+                {from}
+                {room && from !== room && (
+                  <span className="voiceSourceRoom"> · {room}</span>
+                )}
+              </span>
+              <ArrowUpRight size={12} aria-hidden />
+            </button>
+          )}
           <span>
             {active ? seconds(t) + (real ? " / " : "") : ""}
             {real ? seconds(real) : !active ? size(m) : ""}
           </span>
-          <small>{compact ? account(m) : m.filename}</small>
+          {!compact && <small>{m.filename}</small>}
         </div>
       </div>
+      {skip && <Skip seconds={10} />}
       <button
         className="voiceSpeed"
         aria-label={"Скорость " + rate + "×"}
@@ -304,10 +375,17 @@ export function Attachment({ m }: { m: Msg }) {
           aria-label={"Открыть фото · " + m.filename}
           onClick={() => show(m)}
         >
-          <img loading="lazy" src={url} alt={m.filename} />
+          <img
+            loading="lazy"
+            decoding="async"
+            src={url + "&thumb"}
+            alt={m.filename}
+          />
         </button>
       ) : m.mime?.startsWith("audio/") ? (
         <AudioCard m={m} />
+      ) : readableDocument(m) ? (
+        <DocumentCard item={m} open={() => show(m)} size={size(m)} />
       ) : (
         <>
           {m.mime?.startsWith("video/") && (
@@ -316,7 +394,7 @@ export function Attachment({ m }: { m: Msg }) {
               playsInline
               preload="metadata"
               src={url}
-              onPlay={() => audio.pause()}
+              onPlay={(e) => pausePlayback(e.currentTarget)}
             />
           )}
           {fileIcon(m)}
@@ -339,6 +417,8 @@ const filters = [
   ["file", "Файлы"],
 ];
 export function Media({ room }: { room: string }) {
+  useSyncExternalStore(subscribe, snapshot);
+  const hidden = new Set(c.messages.filter((m) => m.deleted).map((m) => m.seq));
   const [filter, F] = useState("photo");
   const [list, L] = useState<Msg[]>([]),
     [state, S] = useState("busy"),
@@ -382,16 +462,18 @@ export function Media({ room }: { room: string }) {
         ))}
       </div>
       <div className={filter === "photo" ? "photoTiles" : "mediaRows"}>
-        {list.map((m) => (
-          <div key={m.seq}>
-            {filter !== "photo" && (
-              <small>
-                {account(m)} · {shortDate(m)}
-              </small>
-            )}
-            <Attachment m={m} />
-          </div>
-        ))}
+        {list
+          .filter((m) => !hidden.has(m.seq))
+          .map((m) => (
+            <div key={m.seq}>
+              {filter !== "photo" && (
+                <small>
+                  {account(m)} · {shortDate(m)}
+                </small>
+              )}
+              <Attachment m={m} />
+            </div>
+          ))}
       </div>
       {state === "busy" ? (
         <p>Загрузка…</p>
@@ -399,7 +481,7 @@ export function Media({ room }: { room: string }) {
         <button className="link" onClick={() => R((n) => n + 1)}>
           Загрузить ещё раз
         </button>
-      ) : !list.length ? (
+      ) : !list.some((m) => !hidden.has(m.seq)) && state !== "more" ? (
         <p>Здесь пока ничего нет</p>
       ) : (
         state === "more" && (
@@ -411,7 +493,7 @@ export function Media({ room }: { room: string }) {
     </div>
   );
 }
-export function MediaStage() {
+export function MediaStage({ reveal }: Required<PlaybackLink>) {
   useMedia();
   useSyncExternalStore(subscribe, snapshot);
   useEffect(() => {
@@ -419,12 +501,19 @@ export function MediaStage() {
       !c.chat(item.room) ||
       c.messages.some((m) => m.seq === item.seq && m.deleted);
     if (current && revoked(current)) release();
-    if (viewed && revoked(viewed)) show();
-  }, [c.rooms, c.messages]);
+    if (
+      viewed &&
+      (!c.chat(viewed.room) ||
+        viewed.room !== c.room ||
+        (readableDocument(viewed) && revoked(viewed)))
+    )
+      show();
+  }, [c.rooms, c.messages, c.room, viewed]);
   useEffect(
     () => () => {
       viewed = undefined;
       release();
+      clearDurations();
       rate = 1;
     },
     [],
@@ -433,16 +522,34 @@ export function MediaStage() {
     <>
       {current && !audio.ended && (
         <div className="playingDock">
-          <AudioCard compact m={current} />
+          <AudioCard m={current} reveal={reveal} />
         </div>
       )}
-      {viewed && <PhotoViewer initial={viewed} />}
+      {viewed &&
+        (readableDocument(viewed) ? (
+          <DocumentReader
+            key={viewed.file}
+            item={viewed}
+            close={() => show()}
+          />
+        ) : (
+          <PhotoViewer initial={viewed} />
+        ))}
     </>
   );
 }
 function PhotoViewer({ initial }: { initial: Msg }) {
-  const [list, L] = useState<Msg[]>(() => [initial]);
+  useViewerBack(() => show());
+  const [photos, L] = useState<Msg[]>(() => [initial]);
   const [m, M] = useState(initial);
+  const list = useMemo(() => {
+    const hidden = new Set(
+      c.messages
+        .filter((message) => message.deleted)
+        .map((message) => message.seq),
+    );
+    return photos.filter((photo) => !hidden.has(photo.seq));
+  }, [photos, c.messages]);
   const [scale, Z] = useState(1),
     [pan, P] = useState([0, 0]),
     [turn, T] = useState(0);
@@ -453,6 +560,9 @@ function PhotoViewer({ initial }: { initial: Msg }) {
     pinch = useRef<number[]>([]),
     tap = useRef(0);
   const idx = list.findIndex((x) => x.seq === m.seq);
+  useEffect(() => {
+    if (idx < 0) show();
+  }, [idx]);
   const reset = () => {
     Z(1);
     P([0, 0]);

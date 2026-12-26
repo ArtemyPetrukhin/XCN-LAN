@@ -1,124 +1,24 @@
 import SwiftUI
-import UserNotifications
 
 struct Swatches: View {
-  let selected: String, choose: (String) -> Void
+  let selected: String
+  var neutral = false
+  let choose: (String) -> Void
+  private let names = ["Зелёный","Мятный","Синий","Фиолетовый","Красный","Оранжевый","Розовый","Серый"]
   var body: some View {
     HStack(spacing: 9) {
-      ForEach(palette, id: \.self) { x in
+      ForEach(neutral ? palette + ["#ababba"] : palette, id: \.self) { x in
+        let label = names[palette.firstIndex(of: x) ?? 7]
         Button {
           choose(x)
         } label: {
           Circle().fill(Color(hex: x)).frame(width: 28, height: 28).overlay {
             if x == selected { Image(systemName: "checkmark").bold().foregroundColor(.black) }
           }
-        }.accessibilityLabel(x)
+        }.accessibilityLabel(label).help(label)
+          .accessibilityAddTraits(x == selected ? .isSelected : [])
       }
     }
-  }
-}
-struct FolderEditor: View {
-  @EnvironmentObject var m: Model
-  @State var name = ""
-  @State var color = palette[0]
-  @State var sort = 0
-  @State var hide = false
-  @State var ids = [String]()
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 17) {
-        if m.panel.isEmpty {
-          Text("Папки чатов").heading()
-          Text("Перетяните папку в списке слева, чтобы изменить порядок.").foregroundStyle(
-            Color.muted)
-          Button("Создать папку") { m.panel = "new" }.foregroundStyle(m.accent)
-        } else {
-          HStack {
-            Icon("chevron.left", "Назад") { m.panel = "" }
-            Text(m.panel == "new" ? "Создать папку" : "Изменить папку").heading()
-            Button("Сохранить") { save() }.foregroundStyle(m.accent).disabled(name.isEmpty)
-          }.line()
-          Text("Название").bold()
-          TextField("Название папки", text: $name).field()
-          Text("Цвет папки").bold()
-          Swatches(selected: color) { color = $0 }
-          Picker("Сортировка", selection: $sort) {
-            Text("Сначала новые").tag(0)
-            Text("Сначала непрочитанные").tag(1)
-            Text("По названию").tag(2)
-          }.line()
-          Text("Чаты в папке").bold()
-          ForEach(m.rooms.filter { $0.s("kind") != "saved" }, id: \.id) { r in
-            let auto = m.panel == "all" || (m.panel == "private" && r.s("kind") == "direct")
-            HStack {
-              GroupAvatar(room: r, size: 40)
-              Text(m.title(r))
-              Spacer()
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { auto || ids.contains(r.id) },
-                  set: { v in if v { ids.append(r.id) } else { ids.removeAll { $0 == r.id } } })
-              ).disabled(auto)
-            }.line()
-          }
-          Toggle("Скрыть прочитанные", isOn: $hide).toggleStyle(.switch).line()
-          if !["new", "all"].contains(m.panel) {
-            Button("Удалить папку") {
-              if confirm("Удалить папку?", "Чаты сохранятся.") { save(true) }
-            }.foregroundStyle(Color.danger)
-          }
-        }
-      }.padding(26)
-    }.onAppear {
-      if let f = m.folders.first(where: { $0.id == m.panel }) {
-        name = f.s("title")
-        color = f.s("color")
-        sort = f.i("sort")
-        ids = f["ids"] as? [String] ?? []
-        hide = f.b("hide")
-      }
-    }
-  }
-  func save(_ delete: Bool = false) {
-    var list = m.folders
-    let f: Obj = [
-      "id": m.panel == "new" ? UUID().uuidString : m.panel, "title": name, "sort": sort,
-      "hide": hide, "ids": ids, "color": color,
-    ]
-    if let i = list.firstIndex(where: { $0.id == m.panel }) {
-      if delete {
-        list.remove(at: i)
-        m.folder = "all"
-      } else {
-        list[i] = f
-      }
-    } else {
-      list.append(f)
-    }
-    m.pref("folders", list)
-    m.panel = ""
-  }
-}
-struct Invite: View {
-  @EnvironmentObject var m: Model
-  var body: some View {
-    VStack(spacing: 14) {
-      if m.status == "В сети" {
-        Image(nsImage: qr(m.base + "/")).interpolation(.none).padding(28).background(
-          .white, in: RoundedRectangle(cornerRadius: 15)
-        ).accessibilityLabel("QR для входа")
-        Text(m.base + "/").textSelection(.enabled)
-        Button("Копировать ссылку") {
-          copyText(m.base + "/")
-          m.hint("Ссылка скопирована")
-        }.foregroundStyle(m.accent)
-      } else {
-        Text("Сервер недоступен")
-      }
-      Text("Откройте ссылку в той же сети. Сверьте код заявки.").font(.system(size: 14))
-        .foregroundStyle(Color.muted)
-    }.frame(maxWidth: .infinity)
   }
 }
 struct Preferences: View {
@@ -133,8 +33,32 @@ struct Preferences: View {
         switch id {
         case 0:
           HStack(spacing: 16) {
-            Avatar(uid: m.me, size: 72)
-            Button("Выбрать фото") { photo() }.foregroundStyle(m.accent)
+            if m.user(m.me).s("avatar").isEmpty {
+              Avatar(uid: m.me, size: 80)
+            } else {
+              Button { m.editPortrait() } label: {
+                Avatar(uid: m.me, size: 80).overlay(alignment: .bottomTrailing) {
+                  Image(systemName: "pencil").font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Color.onAccent).frame(width: 26, height: 26)
+                    .background(m.accent, in: Circle())
+                    .overlay(Circle().stroke(Color.canvas, lineWidth: 2))
+                }
+              }.help("Изменить кадр").accessibilityLabel("Изменить кадр")
+            }
+            VStack(alignment: .leading, spacing: 12) {
+              Button("Выбрать фото") { m.pickPortrait() }.foregroundStyle(m.accent)
+              if m.state.i("avatarAPI") > 0 && !m.user(m.me).s("avatar").isEmpty {
+                Button("Удалить фото") {
+                  let previous = m.user(m.me).s("avatarVersion")
+                  if confirm("Удалить фото профиля?", "Во всех чатах вместо фотографии появятся ваши инициалы.") {
+                    Task {
+                      do { try await m.setAvatar("", previous: previous) }
+                      catch { m.hint(m.describe(error)) }
+                    }
+                  }
+                }.foregroundStyle(Color.danger)
+              }
+            }
           }
           TextField("Имя", text: $name).field()
           Text("@" + m.user(m.me).s("nick")).foregroundStyle(Color.muted)
@@ -143,29 +67,11 @@ struct Preferences: View {
           }.foregroundStyle(m.accent)
           if !m.hosting {
             Button("Выйти") {
-              if confirm("Выйти из профиля?", "Черновики на этом Mac будут удалены. Перед выходом с последнего устройства сохраните код в разделе «Устройства». Без кода потребуется личная проверка у организатора.") { m.logout() }
+              if confirm("Выйти из профиля?", m.withMediaWarning("Черновики и очередь на этом Mac будут удалены. Перед выходом с последнего устройства сохраните код в разделе «Устройства». Без кода потребуется личная проверка у организатора.")) { m.logout() }
             }.foregroundStyle(Color.danger)
           }
         case 1:
-          Toggle(
-            "Уведомления на Mac",
-            isOn: Binding(
-              get: { m.prefs.b("notify") },
-              set: { v in
-                if v {
-                  Task {
-                    let yes =
-                      (try? await UNUserNotificationCenter.current().requestAuthorization(options: [
-                        .alert, .sound,
-                      ])) ?? false
-                    if !yes { m.hint("Разрешите уведомления в настройках macOS") }
-                    m.pref("notify", yes)
-                  }
-                } else {
-                  m.pref("notify", false)
-                }
-              })
-          ).line()
+          ProfileAlertSettings()
           toggle("Звук", "sound", true)
         case 2:
           toggle("Вместе", "together")
@@ -184,13 +90,47 @@ struct Preferences: View {
             "В меню «+» появится текст с анимацией капель. Участники, у которых эффект выключен, увидят обычный текст."
           ).font(.system(size: 13)).foregroundStyle(Color.muted)
           Button("Сочетания клавиш     ⌘/") { m.modal = "keys" }.foregroundStyle(m.accent)
-        case 5: devices
+        case 5: DeviceSettings().id(m.state.s("device"))
         case 6:
           Text("Файлы хранятся на Mac организатора. До 50 МБ на файл.")
+          if !m.transfers.isEmpty {
+            Text("Загрузки на этом Mac").font(.headline)
+            ForEach(m.transfers, id: \.key) { item in
+              TransferBar(item: item, overview: true)
+            }
+            Text("Оставьте приложение открытым до завершения загрузки.")
+              .font(.system(size: 13)).foregroundStyle(Color.muted)
+          }
+          if !m.uploadCancellations.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+              Label("Отмена загрузок · \(m.uploadCancellations.count)", systemImage: "icloud.slash")
+                .font(.headline)
+              if m.state.i("uploadAPI") >= 1 {
+                Text("Сервер ещё не подтвердил удаление файлов. При подключении повторим запрос.")
+                  .font(.system(size: 13)).foregroundStyle(Color.muted)
+                Button { m.resumeCleanup() } label: {
+                  Label(m.cleanupInFlight.isEmpty ? "Повторить отмену" : "Ждём ответа…",
+                    systemImage: "arrow.clockwise")
+                }.foregroundStyle(m.accent).disabled(!m.cleanupInFlight.isEmpty)
+              } else {
+                Text("Для отмены загрузок обновите приложение организатора.")
+                  .font(.system(size: 13)).foregroundStyle(Color.muted)
+              }
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+              .background(Color.surface, in: RoundedRectangle(cornerRadius: 16))
+          }
           Text("В очереди · \(m.queue.count)")
+          if m.cacheWriteFailed {
+            Text("Не удалось сохранить очередь на Mac. Не закрывайте приложение.")
+              .foregroundStyle(Color.danger)
+          }
+          ForEach(m.queue, id: \.selfKey) { item in
+            PendingMessage(item: item, overview: true)
+          }
           Button("Очистить черновики") {
             if confirm("Очистить черновики?", "Только на этом Mac.") {
               m.drafts = [:]
+              m.edits = [:]
               m.persist()
             }
           }.foregroundStyle(m.accent)
@@ -207,8 +147,15 @@ struct Preferences: View {
               about.toggle()
             } label: {
               Logo(width: 238)
+            }.accessibilityLabel(about ? "Показать версию" : "Показать расшифровку ХСН")
+            let info = Bundle.main.infoDictionary
+            let version = info?["CFBundleShortVersionString"] as? String ?? ""
+            let build = info?["CFBundleVersion"] as? String ?? ""
+            Text(about ? "Хрен с ним" : "ХСН · LAN \(version)").font(.title.bold())
+            if !build.isEmpty {
+              Text("Сборка \(build) · macOS").font(.callout).foregroundStyle(Color.muted)
+                .textSelection(.enabled)
             }
-            Text(about ? "Хрен с ним" : "ХСН · LAN 1.3").font(.title.bold())
             Text("Остальное — хрен с ним.").foregroundStyle(Color.muted)
           }.frame(maxWidth: .infinity).padding(.top, 86)
         }
@@ -225,46 +172,14 @@ struct Preferences: View {
         .labelsHidden().accessibilityLabel(label)
     }.line()
   }
-  @State var recovery = ""
-  var devices: some View {
-    Group {
-      Text(
-        "Для привязки выберите «У меня есть профиль» на втором устройстве. Перед подтверждением сверьте код."
-      ).foregroundStyle(Color.muted)
-      if m.me != m.state.s("owner") {
-        Text(
-          "Сохраните одноразовый код до выхода с последнего устройства. Новый код заменит старый. Без кода доступ может вернуть организатор после личной проверки."
-        ).font(.system(size: 14)).foregroundStyle(Color.muted)
-        Button("Получить код восстановления") {
-          m.action("recovery") { recovery = $0.s("recovery") }
-        }.foregroundStyle(m.accent)
-        if !recovery.isEmpty {
-          Text(recovery).textSelection(.enabled).font(.system(size: 14, design: .monospaced))
-        }
-      }
-      ForEach(m.state.list("devices"), id: \.id) { d in
-        HStack {
-          Image(systemName: "laptopcomputer")
-          Text(m.user(d.s("uid")).s("name") + " · " + d.s("label"))
-          Spacer()
-          if d.id == m.state.s("device") {
-            Text("Этот Mac").foregroundStyle(Color.muted)
-          } else if !d.b("host") {
-            Button("Отозвать") {
-              if confirm("Завершить сессию?", "Для повторного входа потребуется другое устройство, сохранённый код или помощь организатора.") {
-                m.action("revoke", ["id": d.id])
-              }
-            }.foregroundStyle(Color.danger)
-          }
-        }.line()
-      }
-    }
-  }
   var network: some View {
     Group {
       Text(m.space).font(.title.bold())
       Text(m.base).textSelection(.enabled)
       Text("API v1 · WebSocket · " + m.status + " · " + m.last)
+      if !m.connectionDetail.isEmpty {
+        Text(m.connectionDetail).font(.system(size: 13)).foregroundStyle(Color.muted)
+      }
       if m.base.hasPrefix("http:") {
         Text("Тестовая сеть · без шифрования. Данные и сессии могут быть перехвачены.")
           .foregroundStyle(Color.danger)
@@ -286,7 +201,7 @@ struct Preferences: View {
         }
         Button("Создать резервную копию…") { m.backup(false) }.foregroundStyle(m.accent)
         Button("Сменить сеть или порт") {
-          if confirm("Перезапустить сервер?", "В сети \(m.online) чел. Понадобится новая ссылка.") {
+          if confirm("Перезапустить сервер?", m.withMediaWarning("В сети \(m.online) чел. Понадобится новая ссылка.")) {
             m.stop()
             m.adapters = Adapter.all
             m.page = "create"
@@ -294,24 +209,6 @@ struct Preferences: View {
         }.foregroundStyle(m.accent)
         Button("Остановить сервер") { m.logout() }.foregroundStyle(Color.danger)
       }
-    }
-  }
-  func photo() {
-    guard let url = pick(), let image = NSImage(contentsOf: url) else { return }
-    let dst = NSImage(size: NSSize(width: 192, height: 192))
-    let w = min(image.size.width, image.size.height)
-    dst.lockFocus()
-    image.draw(
-      in: NSRect(x: 0, y: 0, width: 192, height: 192),
-      from: NSRect(
-        x: (image.size.width - w) / 2, y: (image.size.height - w) / 2, width: w, height: w),
-      operation: .copy, fraction: 1)
-    dst.unlockFocus()
-    if let d = dst.tiffRepresentation,
-      let jpg = NSBitmapImageRep(data: d)?.representation(
-        using: .jpeg, properties: [.compressionFactor: 0.75])
-    {
-      m.pref("avatar", "data:image/jpeg;base64," + jpg.base64EncodedString())
     }
   }
 }
@@ -326,11 +223,20 @@ struct Modals: View {
         Icon("xmark", "Закрыть  Esc") { m.modal = "" }.foregroundStyle(Color.muted)
       }
       switch m.modal {
-      case "invite": Invite()
+      case "invite", "inviteDevice": Invite()
       case "new", "group": ChatCreator(group: m.modal == "group")
       case "info": ChatDetails()
+      case "attachments":
+        if let review = m.uploadReview { AttachmentReview(review).id(review.id) }
+      case "forward":
+        if let session = m.forwarding { ForwardSheet(session: session).id(session.id) }
+      case "leaveGroup": GroupLeave(initial: m.current).id(m.room)
+      case "groupProfile": GroupEditor(initial: m.current)
+      case "portrait":
+        if let draft = m.portraitDraft { PortraitEditor(draft: draft).id(draft.id) }
       case "keys": KeyGuide()
       case "quote": QuotePicker()
+      case "compareEdit": EditComparison()
       case "style":
         Text("Только для вас · " + m.title(m.current)).font(.system(size: 13)).foregroundStyle(
           Color.muted
@@ -357,13 +263,7 @@ struct Modals: View {
       case "tasks": TaskListComposer()
       case "gallery": MediaGallery(room: m.room)
       case "collection":
-        TextField("Название", text: $text).field()
-        Big("Создать") {
-          let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
-          if title.isEmpty { return }
-          if !m.collections.contains(title) { m.pref("collections", m.collections + [title]) }
-          m.modal = ""
-        }
+        if let editor = m.collectionEditor { CollectionEditor(editor).id(editor.id) }
       default: EmptyView()
       }
     }.padding(22).frame(width: m.modal == "gallery" ? 600 : m.modal == "style" ? 530 : ["poll", "tasks"].contains(m.modal) ? 502 : 448)
@@ -375,11 +275,11 @@ struct Modals: View {
   }
   var title: String {
     [
-      "invite": "Пригласить в пространство", "new": "Новый чат", "group": "Новый чат",
-      "style": "Оформление чата", "keys": "Сочетания клавиш", "info": m.title(m.current),
-      "gallery": "Вложения", "stickers": "Стикеры", "rain": "Текст с дождём",
-      "rain-new": "Текст с дождём",
-      "collection": "Новая подборка", "poll": "Новый опрос", "quote":"Цитировать", "tasks": "Кто берёт?",
+      "invite": "Пригласить в пространство", "inviteDevice": "Подключить устройство", "new": "Новый чат", "group": "Новый чат",
+      "attachments": "Вложения", "forward": "Переслать", "leaveGroup": "Выйти из группы?", "groupProfile": "Изменить группу", "style": "Оформление чата", "keys": "Сочетания клавиш", "info": m.canEditGroup(m.current) || !m.current.s("tone").isEmpty || !m.current.s("about").isEmpty ? "О группе" : m.title(m.current),
+      "portrait": "Фото профиля", "gallery": "Вложения", "stickers": "Стикеры", "rain": "Текст с дождём",
+      "rain-new": "Текст с дождём", "compareEdit": "Две версии сообщения",
+      "collection": m.collectionEditor?.original.isEmpty == false ? "Изменить подборку" : "Новая подборка", "poll": "Новый опрос", "quote":"Цитировать", "tasks": "Кто берёт?",
     ][m.modal] ?? ""
   }
 

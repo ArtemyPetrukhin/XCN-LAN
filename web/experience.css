@@ -938,7 +938,7 @@ kbd {
     height: 44px;
     font-size: 24px;
   }
-  .quickReactions {
+  .quickReactions.expanded {
     grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
   }
   .segment button {
@@ -1012,7 +1012,7 @@ kbd {
     height: 10px;
     left: -13px;
   }
-  .quickReactions {
+  .quickReactions.expanded {
     grid-template-columns: repeat(6, 1fr);
   }
 }
@@ -1205,4 +1205,56 @@ kbd {
   .stickerGrid[data-pack="law"] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.chat .pair .chatName {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+}
+.chatName strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chatName svg {
+  flex: none;
+  color: var(--secondary);
+  fill: currentColor;
+  transform: rotate(30deg);
+}
+.chat.selected .chatName svg { color: var(--accent) }
+
+.between .chatFolders {
+  mask-image: linear-gradient(to right, transparent, black var(--fade-left, 0px),
+    black calc(100% - var(--fade-right, 0px)), transparent);
+  overscroll-behavior-inline: contain;
+  overflow-y: hidden;
+}
+.between .chatFolders button {
+  height: 44px;
+  min-width: 44px;
+  max-width: calc(100% - 36px);
+  padding: 0;
+  background: transparent !important;
+}
+.between .chatFolders button::before { content: none; }
+.between .chatFolders button span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+  padding: 6px 9px;
+  border-radius: 18px;
+}
+.between .chatFolders button.chosen span {
+  background: var(--accent);
+  color: var(--onAccent);
+}
+@media (min-width: 366px) and (max-width: 740px) {
+  .between .chatFolders button span { padding-inline: 13px; }
+}
+@media (hover: hover) {
+  .between .chatFolders button:not(.chosen):hover span { background: var(--selected); }
 }

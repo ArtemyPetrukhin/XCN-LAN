@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -54,8 +56,9 @@ func audioMIME(detected, name string, voice bool) string {
 }
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request, key string) {
-	u := s.active(key)
-	need(u != "", 401, "Войдите снова")
+	u := s.requestUser(w, r, key)
+	ticket := strings.ToLower(r.Header.Get("X-XCN-Upload"))
+	need(ticket == "" || uploadUUID.MatchString(ticket), 400, "Неверный номер загрузки")
 	room := r.URL.Query().Get("room")
 	need(s.allowed(u, room, false), 403, "Чат недоступен")
 	name := filenameBad.ReplaceAllString(filepath.Base(r.URL.Query().Get("name")), "_")
@@ -65,15 +68,22 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, key string) {
 	path := filepath.Join(s.Dir, "files", fid)
 	f, e := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	must(e)
-	saved := false
+	registered, saved := false, false
 	defer func() {
 		f.Close()
-		if !saved {
-			os.Remove(path)
-			os.Remove(path + ".jpg")
+		if !registered {
+			os.Remove(path) // Our empty, exclusively created file.
+		} else if !saved {
+			_ = s.removeUnpublished(fid, true)
 		}
 	}()
-	n, e := io.Copy(f, io.LimitReader(r.Body, limit+1))
+	// If the helper stops mid-stream (including a hard kill), the next
+	// launch can recognize its own partial file without scanning user data.
+	_, e = s.db.Exec("INSERT INTO upload_parts VALUES(?)", fid)
+	must(e)
+	registered = true
+	h := sha256.New()
+	n, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(r.Body, limit+1))
 	must(e)
 	need(n <= limit && n > 0, 413, "Файл пуст или больше 50 МБ")
 	must(f.Sync())
@@ -90,21 +100,40 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, key string) {
 	t, e := s.db.Begin()
 	must(e)
 	defer t.Rollback()
-	auth(t, key)
+	d := auth(t, key)
 	need(one(t, "SELECT uid FROM members WHERE uid=? AND room=?", u, room).s("uid") == u, 403, "Чат недоступен")
+	if ticket != "" {
+		device := uploadDevice(d)
+		sum := fmt.Sprintf("%x", h.Sum(nil))
+		prior := one(t, `SELECT a.state,a.digest,f.* FROM upload_attempts a
+ LEFT JOIN files f ON a.file=f.id WHERE a.device=? AND a.ticket=?`, device, ticket)
+		if prior.s("state") != "" {
+			need(prior.s("state") == "ready", 409, "Загрузка уже завершена или отменена")
+			need(prior.s("uid") == u && prior.s("room") == room && text(prior["name"]) == name && prior.i("size") == n && prior.s("digest") == sum,
+				409, "Файл изменился. Выберите его заново")
+			reply(w, D{"file": prior.s("id"), "mime": prior.s("mime"), "size": n})
+			return
+		}
+		run(t, "INSERT INTO upload_attempts VALUES(?,?,?,?,'ready',?)", device, ticket, fid, sum, now())
+	}
 	run(t, "INSERT INTO files VALUES(?,?,?,?,?,?)", fid, room, u, name, typ, n)
+	run(t, "DELETE FROM upload_parts WHERE file=?", fid)
 	must(t.Commit())
 	saved = true
 	reply(w, D{"file": fid, "mime": typ, "size": n})
 }
 func (s *Server) file(w http.ResponseWriter, r *http.Request, key string) {
-	u := s.active(key)
-	need(u != "", 401, "Войдите снова")
 	fid := strings.TrimPrefix(r.URL.Path, "/api/v1/file/")
-	var name, typ string
-	err := s.db.QueryRow(`SELECT name,mime FROM files WHERE id=? AND room IN (SELECT room FROM members WHERE uid=?) AND
+	authorized := func() (string, string) {
+		u := s.requestUser(w, r, key)
+		var name, typ string
+		err := s.db.QueryRow(`SELECT name,mime FROM files WHERE id=? AND room IN (SELECT room FROM members WHERE uid=?) AND
  (uid=? OR EXISTS(SELECT 1 FROM messages WHERE room IN (SELECT room FROM members WHERE uid=?) AND json_extract(body,'$.file')=files.id))`, fid, u, u, u).Scan(&name, &typ)
-	need(err == nil, 403, "Вложение недоступно")
+		need(err == nil, 403, "Вложение недоступно")
+		return name, typ
+	}
+	name, typ := authorized()
+	var thumb []byte
 	path := filepath.Join(s.Dir, "files", fid)
 	typ = audioMIME(typ, name, false)
 	disp := "attachment"
@@ -119,12 +148,24 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request, key string) {
 			disp = "inline"
 		}
 	}
+	if disp == "inline" && r.URL.Query().Has("thumb") && strings.HasPrefix(typ, "image/") {
+		thumb = s.thumbnails.get(r.Context(), fid, path, typ)
+		if r.Context().Err() != nil {
+			return
+		}
+		// A queue or an image decode can outlive a session or membership.
+		authorized()
+	}
 	if disp != "inline" {
 		typ = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", typ)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": name}))
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if len(thumb) > 0 {
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(thumb))
+		return
+	}
 	http.ServeFile(w, r, path)
 }
 func openDB(path string) *sql.DB {
@@ -166,13 +207,19 @@ func snapshot(src, to string, restoreMode bool) {
 		clone(fromDB, dest)
 		need(sum.s("space.db") == digest(dest), 400, "Контрольная сумма базы не совпала")
 	} else {
+		defer lockFiles(src, syscall.LOCK_SH).Close()
 		db := openDB(fromDB)
 		defer db.Close()
 		_, e := db.Exec("VACUUM INTO ?", dest)
 		must(e)
 		clean, e := sql.Open("sqlite3", dest)
 		must(e)
-		_, e = clean.Exec("DELETE FROM devices; VACUUM")
+		_, e = clean.Exec(`DELETE FROM devices;
+ DROP TABLE IF EXISTS device_names;
+ DROP TRIGGER IF EXISTS upload_published;
+ DROP TABLE IF EXISTS upload_attempts;
+ DROP TABLE IF EXISTS upload_parts;
+ VACUUM`)
 		must(e)
 		must(clean.Close())
 		sum["space.db"] = digest(dest)
@@ -185,12 +232,11 @@ func snapshot(src, to string, restoreMode bool) {
 	rows, e := db.Query("SELECT id,size FROM files")
 	must(e)
 	defer rows.Close()
-	safe := regexp.MustCompile("^[a-f0-9]{48}$")
 	for rows.Next() {
 		var fid string
 		var size int64
 		must(rows.Scan(&fid, &size))
-		need(safe.MatchString(fid), 400, "Ошибка ID")
+		need(fileID.MatchString(fid), 400, "Ошибка ID")
 		for _, ext := range []string{"", ".jpg"} {
 			rel := "files/" + fid + ext
 			path := filepath.Join(src, rel)

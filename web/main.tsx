@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import React, {
   useEffect as effect,
   useLayoutEffect as layout,
@@ -6,9 +7,29 @@ import React, {
   useSyncExternalStore,
   ReactNode,
 } from "react";
+import { JoinChallenge } from "./JoinChallenge";
+import { Devices } from "./Devices";
+import { hold } from "./hold";
+import { stamp, when, useLocalDay } from "./chatTime";
+import { addressFor, messageReference, useMessageLinks } from "./MessageLinks";
+import { FolderTabs } from "./FolderTabs";
+import { CollectionEditor } from "./CollectionEditor";
+import { useRoomWall, wallProps, WallPicture } from "./PersonalWallpaper";
+import { SavedHeading } from "./SavedHeading";
+import { MessagePin } from "./MessagePin";
+import { LaterBar, laterTab, chatTabs, needsAttention, laterPreview, laterTitle, changeLater } from "./Later";
+import { ForwardLabel, ForwardSheet } from "./Forward";
+import { GroupLeave } from "./GroupLeave";
+import { GroupBadge, GroupEditor } from "./GroupProfile";
+import { GroupMember } from "./GroupMember";
+import { AvatarCrop } from "./AvatarCrop";
+import { PendingMessage, PendingDetails } from "./outbox";
 import { createRoot } from "react-dom/client";
 import {
   MessageCircle,
+  Flag,
+  FlagOff,
+  Link2,
   Bookmark,
   Folder as FolderIcon,
   Settings,
@@ -27,6 +48,7 @@ import {
   UserPlus,
   UsersRound,
   CircleCheck,
+  CircleAlert,
   Circle,
   CirclePlus,
   Scale,
@@ -36,8 +58,12 @@ import {
   ListChecks,
   Mic,
   Pin,
+  PinOff,
+  ArrowUpToLine,
   Copy,
+  Columns2,
   Reply,
+  Forward,
   Quote,
   MessagesSquare,
   Trash2,
@@ -52,14 +78,13 @@ import {
   Laptop,
   Database,
   Wifi,
+  WifiOff,
   Info,
   Check,
   CheckCheck,
   Download,
   X,
-  GripVertical,
   Layers,
-  FolderPlus,
   Link,
   LogOut,
   VolumeX,
@@ -70,7 +95,8 @@ import {
   BookmarkPlus,
   type LucideIcon,
 } from "lucide-react";
-import { QRCodeSVG } from "qrcode.react";
+import { Invitation } from "./Invitation";
+import { MessageAlert, RoomAlerts } from "./MessageAlerts";
 import {
   client as c,
   subscribe,
@@ -82,21 +108,36 @@ import {
   uuid,
   fileURL,
   say,
-  update,
 } from "./client";
 import { Attachment, Media, MediaStage } from "./Media";
+import { backFromMedia, viewerVisible } from "./viewer";
+import { useTailReceipt } from "./receipt";
+import { AttachmentReview } from "./AttachmentReview";
+import { roomTransfer, TransferBar, UploadSummary, ThreadTransfer, UploadsList, useMediaExitWarning } from "./transfers";
+import { useRecording } from "./recording";
 import { PollEditor, Poll } from "./polls";
+import { EditComparison, useMessageEdit } from "./edits";
+import { MessageLength } from "./messageLength";
+import { useLargePaste } from "./largePaste";
+import { messageBody, symbolCount, textDocument, textLimit } from "./messageText";
 import { TaskCard, TaskEditor } from "./tasks";
 import stickerPacks from "./sticker-packs.json";
 import "./style.css";
 import "./experience.css";
+import { Folders, FolderEdit } from "./folders";
 import {
   palette, lightPalette, accentNames, baseStyle, stylePrefs, updateStyle,
   designOf, designProps, Texture, Designer, DesignCard, shareDesign,
 } from "./designer";
 import "./designer.css";
 import { LiveWallpaper } from "./LiveWallpaper";
-import { mentionText, useMentionCompletion } from "./mentions";
+import { useMentionCompletion } from "./mentions";
+import { useMessageJump, backFromJump, JumpHeader, JumpNotice, JumpEdge, ContextLink, type JumpTarget } from "./MessageJump";
+import { SearchControls, SearchNotice, SearchPageButton, useConversationSearch, type SearchBookmark } from "./ConversationSearch";
+import { useGlobalSearch, GlobalResults, SearchScopes, type Hit } from "./GlobalSearch";
+import { ThreadInbox, readPosition, readByOthers, unreadRoots, useReadTarget } from "./ThreadInbox";
+import { MainInbox, readTimeline } from "./MainInbox";
+import { MessageBody, MessageReader, type ReadingSource, needsReading } from "./Reading";
 import {
   commentCount, removedRoot, useDiscussion, QuotePicker, QuoteShortcut,
   ThreadButton, ThreadRoot, selectedFor,
@@ -116,13 +157,6 @@ const color = (s: string) =>
       0,
     ) % names.length
   ];
-const when = (m?: Msg, short = false) => {
-  if (!m) return "";
-  let d = new Date(m.time);
-  return short && d.toDateString() !== new Date().toDateString()
-    ? d.toLocaleDateString("ru", { day: "numeric", month: "short" })
-    : d.toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
-};
 const peopleRules = new Intl.PluralRules("ru");
 const countPeople = (n: number) =>
   n +
@@ -131,6 +165,8 @@ const countPeople = (n: number) =>
     peopleRules.select(n)
   ];
 const preview = (m?: Msg) => m?.text || m?.filename || "Нет сообщений";
+const chatPreview = (text: string) =>
+  text.length > 360 ? text.slice(0, 360).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
 function Btn({
   icon: I,
   label,
@@ -158,9 +194,9 @@ function Btn({
     </button>
   );
 }
-function RowBtn({ icon: I, children, on, cls = "", end }: any) {
+function RowBtn({ icon: I, children, on, cls = "", end, pressed }: any) {
   return (
-    <button className={"row " + cls} onClick={on}>
+    <button className={"row " + cls} onClick={on} aria-pressed={pressed}>
       <I size={21} />
       <span>{children}</span>
       {end ?? <ChevronRight size={17} />}
@@ -198,6 +234,7 @@ function Avatar({
   size?: number;
 }) {
   if (r) {
+    if (r.kind === "group" && r.tone) return <GroupBadge room={r} size={size} />;
     let ids = r.people.map((x) => x.uid).filter((id) => id !== c.me);
     if (r.kind === "group" && ids.length) {
       const group = [...ids, c.me].slice(0, 3);
@@ -239,6 +276,7 @@ function SearchBox({
   hint = "Поиск",
   autoFocus = false,
   onEnter,
+  onStep,
 }: any) {
   return (
     <label className="search">
@@ -248,6 +286,18 @@ function SearchBox({
         type="search"
         autoFocus={autoFocus}
         onKeyDown={(e) => {
+          if (
+            onStep &&
+            !e.nativeEvent.isComposing &&
+            !e.altKey &&
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.shiftKey &&
+            (e.key === "ArrowDown" || e.key === "ArrowUp")
+          ) {
+            e.preventDefault();
+            onStep(e.key === "ArrowDown" ? 1 : -1);
+          }
           if (e.key === "Enter" && !e.nativeEvent.isComposing) onEnter?.();
           if (e.key === "Escape" && value) {
             e.stopPropagation();
@@ -263,34 +313,10 @@ function SearchBox({
   );
 }
 let sheet: (n: ReactNode, anchor?: Element | null) => void,
-  go: (r: string) => void,
+  go: (r: string, target?: JumpTarget) => void,
   tab: (i: number, p?: string) => void;
 const close = () => sheet(null);
 
-function hold(f: (target: HTMLElement) => void) {
-  let timer = 0;
-  let fired = false;
-  return {
-    onContextMenu: (e: React.MouseEvent) => {
-      e.preventDefault();
-      f(e.currentTarget as HTMLElement);
-    },
-    onTouchStart: (e: React.TouchEvent) => {
-      const target = e.currentTarget as HTMLElement;
-      fired = false;
-      timer = window.setTimeout(() => {
-        fired = true;
-        if (target.isConnected) f(target);
-      }, 500);
-    },
-    onTouchEnd: (e: React.TouchEvent) => {
-      clearTimeout(timer);
-      if (fired && e.cancelable) e.preventDefault();
-    },
-    onTouchMove: () => clearTimeout(timer),
-    onTouchCancel: () => clearTimeout(timer),
-  };
-}
 
 const mobileQuery =
   "(max-width: 740px), (max-height: 500px) and (pointer: coarse)";
@@ -334,6 +360,9 @@ function Modal({
         Math.max(10, Math.min(bounds.height - el.offsetHeight - 10, top)) +
         "px";
     };
+    // A new sheet can reuse the desktop dialog or mobile bottom sheet.
+    // Reset the old panel's position without disturbing an autofocus field.
+    if (!el.querySelector("input:focus,textarea:focus")) el.scrollTop = 0;
     if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
     position();
     const observer = new ResizeObserver(position);
@@ -391,13 +420,14 @@ function confirmAction(
   detail: string,
   label: string,
   action: () => void,
+  destructive = true,
 ) {
   sheet(
     <>
       <h2>{title}</h2>
       <p>{detail}</p>
       <button
-        className="primary destructive"
+        className={destructive ? "primary destructive" : "primary"}
         onClick={() => {
           close();
           action();
@@ -415,39 +445,40 @@ function Login() {
   const [name, N] = state(""),
     [nick, K] = state(""),
     [recovery, Recover] = state(""),
-    [link, L] = state(false),
+    [link, L] = state(() => location.hash === "#link" || location.hash.startsWith("#m/")),
     [withCode, useCode] = state(false),
     [q, Q] = state<Row>(),
     [busy, B] = state(false);
   effect(() => {
-    if (!q) return;
-    let live = true;
-    let t = window.setInterval(async () => {
-      try {
-        const d = await c.api("claim", { key: q.key });
-        if (live && d.ok) {
-          clearInterval(t);
-          c.connect();
-        }
-      } catch (e: any) {
-        if (live && e.code) {
-          Q(undefined);
-          say(e);
-        }
-      }
-    }, 1300);
-    return () => {
-      live = false;
-      clearInterval(t);
+    const useLink = () => {
+      if ((location.hash !== "#link" && !location.hash.startsWith("#m/")) || q || busy) return;
+      L(true);
+      Recover("");
+      useCode(false);
     };
-  }, [q]);
+    window.addEventListener("hashchange", useLink);
+    return () => window.removeEventListener("hashchange", useLink);
+  }, [q, busy]);
+  if (c.sessionChanged)
+    return (
+      <div className="login">
+        <form onSubmit={(e) => { e.preventDefault(); location.reload(); }}>
+          <Logo />
+          <h1>В другой вкладке сменился профиль</h1>
+          <p>Мы остановили отправку из этой вкладки, чтобы сообщения не ушли от чужого имени.</p>
+          <button className="primary">Открыть текущий профиль</button>
+        </form>
+      </div>
+    );
   return (
     <div className="login">
-      <LiveWallpaper fx={{kind:"aurora",speed:1,amount:4,interact:true}}/>
+      {c.login && c.space && (
+        <LiveWallpaper fx={{kind:"aurora",speed:1,amount:4,interact:true}}/>
+      )}
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if(busy)return;
+          if(busy || q)return;
           const assisted = (e.nativeEvent as SubmitEvent).submitter?.id === "withHost";
           B(true);
           try {
@@ -468,7 +499,7 @@ function Login() {
         }}
       >
         <Logo />
-        {!q && <div className="privateSpace"><Shield size={14} /> Закрытый чат для своих</div>}
+        {!q && <div className="privateSpace"><Shield size={14} /> {location.hash.startsWith("#m/") ? "Сообщение для участников чата" : "Закрытый чат для своих"}</div>}
         <h1>{q ? (q.assisted ? "Вернуть доступ" : "Сверьте код") : c.space || "Вход в ХСН"}</h1>
         {!c.login || !c.space ? (
           <>
@@ -482,15 +513,12 @@ function Login() {
             </button>
           </>
         ) : q ? (
-          <>
-            <div className="code">{q.code}</div>
-            {q.assisted ? <p>Лично покажите этот код организатору в течение трёх минут. Он введёт его на своём Mac. После входа все прежние сеансы завершатся.</p> :
-              <p>{link && !withCode ? "Подтвердите вход на своём устройстве" : "Попросите организатора подтвердить вход"} в течение трёх минут.</p>}
-            {!link && <strong>Хрен кто зайдёт без спроса.</strong>}
-            <button type="button" className="link" onClick={() => Q(undefined)}>
-              Назад
-            </button>
-          </>
+          <JoinChallenge
+            ticket={q}
+            personal={link && !withCode}
+            link={link}
+            back={() => Q(undefined)}
+          />
         ) : (
           <>
             {!link && (
@@ -498,6 +526,7 @@ function Login() {
                 <User />
                 <input
                   placeholder="Имя"
+                  disabled={busy}
                   required
                   maxLength={48}
                   value={name}
@@ -512,18 +541,19 @@ function Login() {
                 autoCapitalize="none"
                 autoCorrect="off"
                 placeholder="Ник"
+                disabled={busy}
                 value={nick}
                 onChange={(e) => K(e.target.value)}
               />
             </label>
-            {link && !withCode && <p className="linkHelp">Подтвердите привязку на прежнем устройстве. Если доступа к нему нет, выберите восстановление через организатора.</p>}
+            {link && !withCode && <p className="linkHelp">Введите прежний ник. Подтвердите вход на своём устройстве или обратитесь к организатору.</p>}
             {link && withCode && (
               <label>
                 <Shield />
                 <input
                   autoCapitalize="none"
                   autoComplete="off"
-                  type="password" placeholder="Сохранённый код восстановления"
+                  type="password" disabled={busy} placeholder="Код восстановления" aria-label="Код восстановления"
                   value={recovery}
                   onChange={(e) => Recover(e.target.value)}
                 />
@@ -534,11 +564,12 @@ function Login() {
             </button>
             {link && <>
               <button type="submit" id="withHost" disabled={busy} className="secondary">Восстановить через организатора</button>
-              <button type="button" className="link switchMethod" onClick={()=>{Recover(""); useCode(!withCode)}}>{withCode ? "У меня есть активное устройство" : "У меня есть сохранённый код"}</button>
+              <button type="button" disabled={busy} className="link switchMethod" onClick={()=>{Recover(""); useCode(!withCode)}}>{withCode ? "У меня есть активное устройство" : "У меня есть сохранённый код"}</button>
             </>}
             {!link && <div className="or">или</div>}
             <button
               type="button"
+              disabled={busy}
               className={link ? "link switchMethod" : "secondary"}
               onClick={() => { L(!link); useCode(false); Recover(""); }}
             >
@@ -591,14 +622,14 @@ function Contact({
 }) {
   return (
     <button className="row person" onClick={on} aria-pressed={selected}>
-      <span className={"portrait" + (u.online ? " online" : "")}>
+      <span className={"portrait" + (c.connected && u.online ? " online" : "")}>
         <Avatar uid={u.id} size={39} />
       </span>
       <span>
         {u.name}
         <small>
           @{u.nick}
-          {u.online && " · В сети"}
+          {c.connected && u.online && " · В сети"}
         </small>
       </span>
       {selected === undefined ? (
@@ -706,11 +737,11 @@ function NewChat({ group = false }: { group?: boolean } = {}) {
     </>
   );
 }
-function copy(t: string) {
+function copy(t: string, success = "Скопировано") {
   if (navigator.clipboard)
     navigator.clipboard
       .writeText(t)
-      .then(() => say("Скопировано"))
+      .then(() => say(success))
       .catch(() => prompt("Скопируйте текст", t));
   else {
     const el = document.createElement("textarea");
@@ -719,93 +750,134 @@ function copy(t: string) {
     el.select();
     const ok = document.execCommand("copy");
     el.remove();
-    if (ok) say("Скопировано");
+    if (ok) say(success);
     else prompt("Скопируйте текст", t);
   }
 }
-function Invite() {
-  return (
-    <div className="center">
-      <h2>Пригласить</h2>
-      <QRCodeSVG
-        className="qr"
-        value={location.origin + "/"}
-        size={216}
-        marginSize={4}
-      />
-      <p>{location.origin}/</p>
-      <button className="primary" onClick={() => copy(location.origin + "/")}>
-        Копировать ссылку
-      </button>
-    </div>
-  );
+function Invite({device = false}: {device?: boolean}) {
+  return <Invitation copyLink={copy} device={device} />;
 }
-function sorted(folder: Folder, arch = false) {
+// Build this once for both ordering and row previews. Avoid a full
+// history filter on each comparison when the list has many conversations.
+function latestPosts() {
+  const byRoom = new Map<string, Msg>();
+  for (const message of c.messages) {
+    if (!message.deleted) byRoom.set(message.room, message);
+  }
+  return byRoom;
+}
+function sorted(folder: Folder, arch = false, latest = latestPosts()) {
   let list = c.rooms.filter(
     (r) =>
       r.kind !== "saved" &&
       !!r.archive === arch &&
       (folder.id === "all" ||
         (folder.id === "private" && r.kind === "direct") ||
+        (folder.id === laterTab && !!r.later) ||
         folder.ids.includes(r.id)) &&
-      (!folder.hide || r.unread),
+      (!folder.hide || needsAttention(r)),
   );
-  return list.sort((a, b) =>
-    folder.sort === 2
-      ? c.title(a).localeCompare(c.title(b), "ru")
-      : (folder.sort === 1 ? +!!b.unread - +!!a.unread : 0) ||
-        (c.inRoom(b.id).at(-1)?.seq || 0) - (c.inRoom(a.id).at(-1)?.seq || 0),
-  );
+  return list.sort((a, b) => {
+    const pinned = (b.pinRank || 0) - (a.pinRank || 0);
+    if (pinned) return pinned;
+    if (folder.sort === 1 && needsAttention(a) !== needsAttention(b)) return needsAttention(b) ? 1 : -1;
+    if (folder.sort !== 2) {
+      const recent = (latest.get(b.id)?.seq || 0) - (latest.get(a.id)?.seq || 0);
+      if (recent) return recent;
+    }
+    return c.title(a).localeCompare(c.title(b), "ru", { numeric: true });
+  });
 }
-function ChatList({ active }: { active: string }) {
+function ChatList({
+  active,
+  shortcutRooms,
+  browsingResults,
+}: {
+  active: string;
+  shortcutRooms: React.RefObject<Room[] | null>;
+  browsingResults: boolean;
+}) {
   let [q, Q] = state(""),
     [folder, F] = state("all"),
     [arch, A] = state(false);
-  let f = c.folders.find((x) => x.id === folder) ?? c.folders[0];
+  const tabs = chatTabs();
+  const f = tabs.find((x) => x.id === folder) ?? c.allChatsFolder;
+  const laterList = !q.trim() && f.id === laterTab;
+  const find = useGlobalSearch(q);
+  const chooseHit = (hit: Hit) => {
+    if (!c.chat(hit.room)) return;
+    find.setChoice(hit);
+    go(hit.room, {
+      seq: hit.seq,
+      thread: hit.thread,
+      via: "global",
+      phrase: q.trim(),
+    });
+  };
+  const listView = ref<HTMLDivElement>(null);
+  layout(() => {
+    if (listView.current) listView.current.scrollTop = 0;
+  }, [q, find.scope, find.kind, find.number, f.id, arch]);
   effect(() => {
-    if (active) Q("");
-  }, [active]);
-  const users = q.trim() ? contacts(q) : [];
-  const allRooms = q.trim()
-    ? c.rooms.filter((r) => r.kind !== "saved")
-    : sorted(f, arch);
-  const list = allRooms.filter(
-    (r) =>
-      c.title(r).toLowerCase().includes(q.toLowerCase()) ||
-      c
-        .inRoom(r.id)
-        .some((m) => m.text?.toLowerCase().includes(q.toLowerCase())),
-  );
+    if (folder !== f.id) F(f.id);
+  }, [folder, f.id]);
+  effect(() => {
+    if (active && !browsingResults) Q("");
+  }, [active, browsingResults]);
+  const users = q.trim() && find.showPeople ? contacts(q) : [];
+  const latest = latestPosts();
+  const allRooms = !find.showChats
+    ? []
+    : q.trim()
+      ? c.rooms.filter((r) => r.kind !== "saved")
+      : sorted(f, arch, latest);
+  const term = q.trim().toLowerCase();
+  const list = !term
+    ? allRooms
+    : allRooms.filter(
+        (r) =>
+          c.title(r).toLowerCase().includes(term) ||
+          (!find.launch &&
+            c.inRoom(r.id).some((m) => m.text?.toLowerCase().includes(term))),
+      );
+  layout(() => {
+    shortcutRooms.current = list;
+    return () => {
+      shortcutRooms.current = null;
+    };
+  }, [list, shortcutRooms]);
   return (
     <>
       <SearchBox
         value={q}
-        set={Q}
-        hint="Поиск чатов и людей"
+        set={(value: string) => {
+          find.reset();
+          Q(value);
+        }}
+        hint={
+          c.globalSearchAPI ? "Чаты, люди, сообщения" : "Поиск чатов и людей"
+        }
+        onStep={find.items.length ? find.step : undefined}
         onEnter={() => {
-          if (users[0]) openChat([users[0].id]);
+          if (find.selected) chooseHit(find.selected);
+          else if (users[0]) openChat([users[0].id]);
           else if (list[0]) go(list[0].id);
+          else if (find.items[0]) chooseHit(find.items[0]);
         }}
       />
-      <div className="between">
-        <div className="chips">
-          {c.folders.map((x) => (
-            <button
-              key={x.id}
-              className={x === f && !arch ? "chosen" : ""}
-              onClick={() => {
-                Q("");
-                F(x.id);
-                A(false);
-              }}
-            >
-              {x.title}
-            </button>
-          ))}
+      {find.launch ? (
+        <SearchScopes find={find} />
+      ) : (
+        <div className="between">
+          <FolderTabs
+            folders={tabs}
+            current={arch ? "" : f.id}
+            choose={(id) => { Q(""); F(id); A(false); }}
+          />
+          <Btn icon={FolderIcon} label="Папки чатов" on={() => tab(2)} />
         </div>
-        <Btn icon={FolderIcon} label="Папки чатов" on={() => tab(2)} />
-      </div>
-      <div className="list scroll">
+      )}
+      <div className="list scroll" ref={listView}>
         {users.length > 0 && (
           <>
             <h3 className="listLabel">Люди</h3>
@@ -815,7 +887,9 @@ function ChatList({ active }: { active: string }) {
           </>
         )}
         {q.trim() && !!list.length && (
-          <h3 className="listLabel">Чаты и сообщения</h3>
+          <h3 className="listLabel">
+            {find.launch ? "Чаты" : "Чаты и сообщения"}
+          </h3>
         )}
         {arch && !q.trim() && (
           <RowBtn icon={ChevronLeft} on={() => A(false)}>
@@ -823,18 +897,31 @@ function ChatList({ active }: { active: string }) {
           </RowBtn>
         )}
         {list.map((r) => {
-          let last = c.inRoom(r.id).at(-1);
+          const last = latest.get(r.id);
+          const mark = laterList ? r.later : undefined;
+          const showInfo = () => sheet(<InfoView id={r.id} onPromote={() => {
+            if (listView.current && !term) listView.current.scrollTop = 0;
+          }} />);
+          const upload = roomTransfer(r.id);
           return (
             <button
               key={r.id}
-              {...hold(() => sheet(<InfoView id={r.id} />))}
-              onClick={() => go(r.id)}
+              {...hold(showInfo)}
+              aria-keyshortcuts="Shift+F10"
+              onKeyDown={(e) => {
+                if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                  e.preventDefault();
+                  showInfo();
+                }
+              }}
+              onClick={() => go(r.id, mark ? {seq:mark.seq,thread:mark.thread,via:"later"} : undefined)}
               className={"chat " + (r.id === active ? "selected" : "")}
             >
               <span
                 className={
                   "portrait" +
-                  (r.kind === "direct" &&
+                  (c.connected &&
+                  r.kind === "direct" &&
                   c.user(r.people.find((p) => p.uid !== c.me)?.uid).online
                     ? " online"
                     : "")
@@ -843,12 +930,18 @@ function ChatList({ active }: { active: string }) {
                 <Avatar room={r} size={46} />
               </span>
               <span className="pair">
-                <strong>{c.title(r)}</strong>
+                <span className="chatName">
+                  <strong>{c.title(r)}</strong>
+                  {r.later && <Flag size={13} className="laterFlag" aria-label="Вернуться позже" />}
+                  {!!r.pinRank && <Pin size={13} aria-label="Закреплённый чат" />}
+                </span>
                 <span>
-                  {c.drafts[r.id] ? (
+                  {mark ? laterPreview(r) : upload ? (
+                    <UploadSummary item={upload} />
+                  ) : c.drafts[r.id] ? (
                     <>
                       <em>Черновик · </em>
-                      {c.drafts[r.id]}
+                      {chatPreview(c.drafts[r.id])}
                     </>
                   ) : (
                     <>
@@ -857,25 +950,50 @@ function ChatList({ active }: { active: string }) {
                         : last && r.kind === "group"
                           ? c.user(last.uid).name.split(" ")[0] + " · "
                           : ""}
-                      {last?.thread ? "Комментарий · " : last?.options ? "Опрос · " : last?.tasks ? "Список дел · " : ""}
-                      {preview(last)}
+                      {last?.thread
+                        ? "Комментарий · "
+                        : last?.options
+                          ? "Опрос · "
+                          : last?.tasks
+                            ? "Список дел · "
+                            : ""}
+                      {messageReference(last?.text) ? "Ссылка на сообщение" : chatPreview(preview(last))}
                     </>
                   )}
                 </span>
               </span>
               <span className="meta">
-                {when(last, true)}
+                {c.queue.some((x) => x.room === r.id && x.error) ? (
+                  <span
+                    className="outboxAlert"
+                    title="Есть неотправленные сообщения"
+                  >
+                    <CircleAlert
+                      size={14}
+                      aria-label="Есть неотправленные сообщения"
+                    />
+                    {when(last, true)}
+                  </span>
+                ) : (
+                  when(last, true)
+                )}
                 {r.unread > 0 || r.mentions > 0 ? (
                   <span className="roomCounts">
                     {r.mentions > 0 && (
-                      <b className="mentionBadge" aria-label={"Упоминания · " + r.mentions} title={"Упоминания · " + r.mentions}>
+                      <b
+                        className="mentionBadge"
+                        aria-label={"Упоминания · " + r.mentions}
+                        title={"Упоминания · " + r.mentions}
+                      >
                         @{r.mentions > 1 ? r.mentions : ""}
                       </b>
                     )}
                     {r.unread > 0 && <b className="badge">{r.unread}</b>}
                   </span>
+                ) : r.alerts === "important" ? (
+                  <AtSign size={14} aria-label="Только важные уведомления" />
                 ) : !!r.mute ? (
-                  <BellOff size={14} />
+                  <BellOff size={14} aria-label="Уведомления выключены" />
                 ) : (
                   <i />
                 )}
@@ -883,13 +1001,23 @@ function ChatList({ active }: { active: string }) {
             </button>
           );
         })}
-        {!list.length && !users.length && (
+        <GlobalResults
+          find={find}
+          open={chooseHit}
+          portrait={(room) => <Avatar room={room} size={36} />}
+          when={(hit) => when(hit, true)}
+          showEmpty={!list.length && !users.length}
+        />
+        {!find.enabled && !list.length && !users.length && (
           <p className="empty">
             {q ? "Ничего не найдено" : "В этой папке нет чатов"}
           </p>
         )}
         {!arch && !q.trim() && c.rooms.some((r) => r.archive) && (
-          <RowBtn icon={Archive} on={() => A(true)}>
+          <RowBtn icon={Archive} on={() => {
+            if (f.id === laterTab) F("all");
+            A(true);
+          }}>
             Архив
           </RowBtn>
         )}
@@ -897,11 +1025,40 @@ function ChatList({ active }: { active: string }) {
     </>
   );
 }
-function InfoView({ id }: { id: string }) {
+function RoomPinActions({ room, onPromote }: { room: Room; onPromote?: () => void }) {
+  if (!c.roomPinAPI || room.kind === "saved") return null;
+  const rank = room.pinRank || 0;
+  const canPromote = rank > 0 && c.rooms.some(
+    (item) => !!item.archive === !!room.archive && (item.pinRank || 0) > rank,
+  );
+  const choose = async (mode: "pin" | "unpin" | "first") => {
+    close();
+    const result = await c.action("roomPin", { room: room.id, mode });
+    if (!result) return;
+    if (mode !== "unpin" && !result.same) onPromote?.();
+    if (!onPromote) say(mode === "unpin" ? "Чат откреплён" : mode === "pin" ? "Чат закреплён у вас" : "Чат на первом месте");
+  };
+  return (
+    <>
+      <RowBtn icon={rank ? PinOff : Pin} on={() => choose(rank ? "unpin" : "pin")} end={false}>
+        {rank ? "Открепить чат" : "Закрепить чат"}
+      </RowBtn>
+      {canPromote && (
+        <RowBtn icon={ArrowUpToLine} cls="pinRise" on={() => choose("first")} end={false}>
+          Поднять на первое место
+        </RowBtn>
+      )}
+    </>
+  );
+}
+function InfoView({ id, onPromote }: { id: string; onPromote?: () => void }) {
   useSyncExternalStore(subscribe, snapshot);
   const [q, Q] = state(""),
     [adding, A] = state(false);
   const r = c.chat(id);
+  effect(() => { if (!r) close(); }, [!!r]);
+  const manageable = r?.kind === "group" && r.role === "admin" && id !== "general";
+  effect(() => { if (adding && !manageable) { A(false); Q(""); } }, [adding, manageable]);
   if (!r) return null;
   const admin = r.kind === "group" && r.role === "admin";
   const matching = contacts(q).filter(
@@ -909,56 +1066,54 @@ function InfoView({ id }: { id: string }) {
   );
   return (
     <>
-      <h2>{c.title(r)}</h2>
-      {admin && id !== "general" && (
-        <RowBtn
-          icon={UserPlus}
-          cls="green"
-          on={() => {
-            Q("");
-            A(!adding);
-          }}
-        >
-          {adding ? "К списку участников" : "Добавить участников"}
-        </RowBtn>
-      )}
+      <div className="chatProfileHead">
+        <Avatar room={r} size={47} />
+        <div>
+          <h2>{c.title(r)}</h2>
+          <small>{r.kind === "group" ? countPeople(r.people.length)
+            : "@" + c.user(r.people.find((p) => p.uid !== c.me)?.uid).nick}</small>
+        </div>
+        {!adding && manageable && c.groupAPI > 0 && (
+          <Btn icon={Pencil} label="Изменить группу" on={() => sheet(
+            <GroupEditor initial={r}
+              preview={(room) => <Avatar room={room} size={52} />}
+              done={() => c.chat(id) ? sheet(<InfoView id={id} onPromote={onPromote} />) : close()} />
+          )} />
+        )}
+      </div>
       {!adding && (
         <>
-          <RowBtn
-            icon={BellOff}
-            on={() => c.action("mute", { room: id, value: !r.mute })}
-          >
-            {r.mute ? "Включить звук" : "Без звука"}
-          </RowBtn>
-          <RowBtn
-            icon={Archive}
-            on={() => {
+          {r.about && <p className="chatAbout">{r.about}</p>}
+          <div className="chatProfileQuick">
+            <RoomPinActions room={r} onPromote={onPromote} />
+            <RowBtn icon={Archive} end={false} on={() => {
               c.action("archive", { room: id, value: !r.archive });
               close();
-            }}
-          >
-            {r.archive ? "Вернуть в чаты" : "В архив"}
-          </RowBtn>
-          <RowBtn
-            icon={Paintbrush}
-            on={() => {
-              if (c.room !== id) go(id);
-              sheet(<RoomAppearance id={id} />);
-            }}
-          >
+            }}>
+              {r.archive ? "Вернуть в чаты" : "В архив"}
+            </RowBtn>
+            <RowBtn icon={Paperclip} end={false} on={() => sheet(<Media room={id} />)}>
+              Вложения
+            </RowBtn>
+          </div>
+          <RoomAlerts room={r} />
+          <RowBtn icon={Paintbrush} on={() => {
+            if (c.room !== id) go(id);
+            sheet(<RoomAppearance id={id} />);
+          }}>
             Оформление чата
-          </RowBtn>
-          <RowBtn icon={Paperclip} on={() => sheet(<Media room={id} />)}>
-            Вложения
           </RowBtn>
           <RowBtn icon={Link} on={() => sheet(<Invite />)}>
             Пригласить в пространство
           </RowBtn>
         </>
       )}
-      <h3>
-        {adding ? "Выберите участников" : "Участники · " + r.people.length}
-      </h3>
+      <div className="chatMembersTitle">
+        <h3>{adding ? "Выберите участников" : "Участники · " + r.people.length}</h3>
+        {manageable && <Btn icon={adding ? ChevronLeft : UserPlus} cls="green"
+          label={adding ? "К списку участников" : "Добавить участников"}
+          on={() => { Q(""); A(!adding); }} />}
+      </div>
       {(adding || r.people.length > 4) && (
         <SearchBox value={q} set={Q} hint="Имя или ник" />
       )}
@@ -973,9 +1128,16 @@ function InfoView({ id }: { id: string }) {
         <div className="row">
           <Avatar uid={c.me} size={36} />
           <span>
-            Вы<small>@{c.user(c.me).nick}</small>
+            Вы<small>@{c.user(c.me).nick}{r.role === "admin" && " · Админ"}</small>
           </span>
-          {r.role === "admin" && <small>Админ</small>}
+          {c.leaveAPI > 0 && r.kind === "group" && id !== "general" && r.people.length > 1 && (
+            <button className="leaveAction" aria-label="Выйти из группы" onClick={() =>
+              sheet(<GroupLeave initial={r} portrait={(uid) => <Avatar uid={uid} size={36} />}
+                close={close} cancel={() => sheet(<InfoView id={id} onPromote={onPromote} />)} />)
+            }>
+              <LogOut size={16} />Выйти
+            </button>
+          )}
         </div>
       )}
       {matching.map((u) => {
@@ -983,54 +1145,35 @@ function InfoView({ id }: { id: string }) {
         if (adding)
           return p ? null : (
             <button
-              className="row person"
+              className="row person groupAddMember"
               key={u.id}
               onClick={() =>
-                c.action("member", { id: u.id, room: id, role: "member" })
+                c.action("member", { id: u.id, room: id, role: "member", previous: "" })
               }
             >
               <Avatar uid={u.id} size={36} />
               <span>
-                {u.name}
+                <strong>{u.name}</strong>
                 <small>@{u.nick}</small>
               </span>
               <Plus className="green" size={19} />
             </button>
           );
         if (!p) return null;
+        if (r.kind === "group") {
+          return (
+            <GroupMember key={u.id + ":" + p.role + ":" + admin}
+              room={id} member={u} role={p.role}
+              canManage={admin && (id !== "general" || u.id !== c.owner)}
+              avatar={<Avatar uid={u.id} size={36} />}
+              message={() => openChat([u.id])}
+            />
+          );
+        }
         return (
           <div className="row" key={u.id}>
             <Avatar uid={u.id} size={36} />
-            <span>
-              {u.name}
-              <small>@{u.nick}</small>
-            </span>
-            {r.kind === "group" && (
-              <Btn
-                icon={MessageCircle}
-                label={"Написать " + u.name}
-                on={() => openChat([u.id])}
-              />
-            )}
-            {admin && (id !== "general" || u.id !== c.owner) ? (
-              <select
-                aria-label={"Роль · " + u.name}
-                value={p?.role || ""}
-                onChange={(e) =>
-                  c.action("member", {
-                    id: u.id,
-                    room: id,
-                    role: e.target.value,
-                  })
-                }
-              >
-                <option value="member">Участник</option>
-                <option value="admin">Админ</option>
-                {id !== "general" && <option value="remove">Удалить</option>}
-              </select>
-            ) : (
-              p?.role === "admin" && <small>Админ</small>
-            )}
+            <span>{u.name}<small>@{u.nick}</small></span>
           </div>
         );
       })}
@@ -1147,7 +1290,7 @@ function EmojiPicker({
                 onClick={() => sendSticker(sticker)}
               >
                 <img
-                  src={"/" + sticker.id + ".png"}
+                  src={"/preview-" + sticker.id + ".png"}
                   alt={sticker.text}
                   draggable={false}
                 />
@@ -1177,14 +1320,23 @@ function EmojiPicker({
   );
 }
 
+function forwardSelection(message: Msg, nearby: Msg[]) {
+  // Feedback from the previous delivery would cover the new recipient on a short screen.
+  c.tip = "";
+  sheet(<ForwardSheet message={message} nearby={nearby} close={close}
+    portrait={(room, uid) => <Avatar room={room} uid={uid} size={38} />} />);
+}
+
 function MessageMenu({
   m,
+  nearby,
   reply,
   edit,
   quote,
   openThread,
   readOnly,
 }: {
+  nearby: Msg[];
   quote?: () => void;
   openThread?: () => void;
   readOnly: boolean;
@@ -1194,6 +1346,8 @@ function MessageMenu({
 }) {
   const [expanded, expand] = state(false),
     [remove, askRemove] = state(false);
+  const chat = c.chat(m.room);
+  const address = addressFor(m);
   const act = (op: string, x = {}) => {
     c.action(op, { room: m.room, seq: m.seq, ...x });
     close();
@@ -1213,7 +1367,7 @@ function MessageMenu({
     );
   return (
     <>
-      {!readOnly && <div className="quickReactions">
+      {!readOnly && <div className={"quickReactions" + (expanded ? " expanded" : "")}>
         {(expanded
           ? [...quickReactions, ...otherReactions]
           : quickReactions
@@ -1248,6 +1402,9 @@ function MessageMenu({
       </RowBtn>}
       {!readOnly && quote && <RowBtn icon={Quote} on={quote}>Цитировать</RowBtn>}
       {openThread && <RowBtn icon={MessagesSquare} on={openThread}>Открыть ветку</RowBtn>}
+      {c.forwardAPI > 0 && (
+        <RowBtn icon={Forward} on={() => forwardSelection(m, nearby)}>Переслать</RowBtn>
+      )}
       <RowBtn
         icon={Copy}
         on={() => {
@@ -1257,11 +1414,23 @@ function MessageMenu({
       >
         Копировать
       </RowBtn>
+      {address && <RowBtn icon={Link2} on={()=>{
+        copy(address,"Ссылка скопирована · Только для участников чата");
+        close();
+      }}>Скопировать ссылку</RowBtn>}
       {m.file && (
         <a className="row" download href={fileURL(m.file)}>
           <Download />
           Скачать оригинал
         </a>
+      )}
+      {!!c.laterAPI && chat && m.room !== c.me && !m.deleted && m.seq > 0 && (
+        <RowBtn icon={chat.later?.seq === m.seq ? FlagOff : Flag} on={() => {
+          close();
+          void changeLater(chat, chat.later?.seq === m.seq ? 0 : m.seq);
+        }}>
+          {laterTitle(chat,m.seq)}
+        </RowBtn>
       )}
       {m.room !== c.me ? (
         <RowBtn
@@ -1283,11 +1452,16 @@ function MessageMenu({
                   <RowBtn
                     key={x}
                     icon={Bookmark}
-                    on={() => act("collection", { collection: x })}
+                    on={() => act("collection", { collection: x, version: chat?.collectionVersion, previous: m.collection || "" })}
                   >
                     {x || "Без подборки"}
                   </RowBtn>
                 ))}
+                {chat?.collectionVersion != null && (
+                  <RowBtn icon={Plus} cls="green" on={() => sheet(<CollectionEditor item={m} close={close} />)}>
+                    Новая подборка
+                  </RowBtn>
+                )}
               </>,
             )
           }
@@ -1295,9 +1469,9 @@ function MessageMenu({
           В подборку
         </RowBtn>
       )}
-      {!readOnly && !m.thread && (c.chat(m.room)?.kind !== "group" ||
-        c.chat(m.room)?.role === "admin") && (
-        <RowBtn icon={Pin} on={() => act("pin")}>
+      {(!readOnly || m.pin) && (!m.thread || !!c.messagePinAPI) && chat &&
+        (chat.kind !== "group" || chat.role === "admin") && (
+        <RowBtn icon={m.pin ? PinOff : Pin} on={() => act("pin", {value: !m.pin})}>
           {m.pin ? "Открепить" : "Закрепить"}
         </RowBtn>
       )}
@@ -1311,7 +1485,7 @@ function MessageMenu({
                 close();
               }}
             >
-              Изменить
+              {m.file ? (m.text ? "Изменить подпись" : "Добавить подпись") : "Изменить"}
             </RowBtn>
           )}
           <RowBtn
@@ -1488,40 +1662,52 @@ function showMention(uid: string) {
   const u = c.user(uid);
   if (uid === c.me) return tab(3, "0");
   if (!u.id) return say("Профиль недоступен");
-  sheet(
+  sheet(<MentionProfile uid={uid} />);
+}
+function MentionProfile({ uid }: { uid: string }) {
+  useSyncExternalStore(subscribe, snapshot);
+  const u = c.user(uid);
+  return (
     <div className="mentionProfile">
       <Avatar uid={uid} size={74} />
       <h2>{u.name}</h2>
-      <p>@{u.nick} · {u.online ? "В сети" : "Не в сети"}</p>
+      <p>@{u.nick} · {c.presence(u)}</p>
       <button className="primary" onClick={() => openChat([uid])}>
         <MessageCircle size={18} /> Написать
       </button>
       <button className="link" onClick={() => copy("@" + u.nick)}>
         <Copy size={16} /> Скопировать ник
       </button>
-    </div>,
+    </div>
   );
 }
-function rich(t: string, mentions?: string[]) {
-  return t?.split(/(https?:\/\/[^\s]+)/g).map((x, i) =>
-    i % 2 ? (
-      <a
-        key={i}
-        onClick={(e) => e.stopPropagation()}
-        href={x}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        {x}
-      </a>
-    ) : (
-      mentionText(x, mentions, showMention)
-    ),
-  );
+function fitComposer(el: HTMLTextAreaElement, messages: HTMLElement | null, changed = false) {
+  if (!el.clientWidth) return;
+  const previousTop = el.scrollTop;
+  const followEnd = document.activeElement === el && el.selectionStart === el.value.length &&
+    (changed || el.scrollHeight - previousTop - el.clientHeight <= 2);
+  // Measure the space left by the header, thread, reply, and transfer bar at
+  // one line. The usable height shrinks independently of innerHeight on iOS.
+  el.style.height = "auto";
+  const style = getComputedStyle(el);
+  const line = parseFloat(style.lineHeight);
+  const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const available = (messages?.clientHeight ?? 300) + el.clientHeight - padding - 78;
+  const rows = Math.max(1, Math.min(4, Math.floor(available / line)));
+  el.style.height = Math.min(el.scrollHeight, Math.ceil(line * rows + padding)) + "px";
+  // Mobile WebKit keeps the old pixel offset when the keyboard removes
+  // two lines. Follow a trailing caret, but preserve a manual scroll up.
+  if (followEnd) el.scrollTop = el.scrollHeight;
+  else if (!changed) el.scrollTop = previousTop;
 }
 function Dialog({
+  covered,
+  followLink,
   thread,
   openThread,
+  arrival,
+  initialSearch,
+  returnSearch,
   restoreAt,
   r,
   collection,
@@ -1529,7 +1715,12 @@ function Dialog({
   back,
 }: {
   thread: number;
-  openThread: (root: number, scrollTop?: number) => void;
+  covered: boolean;
+  followLink:(url:string)=>void;
+  openThread: (root: number, scrollTop?: number, target?: JumpTarget) => void;
+  arrival?: JumpTarget;
+  initialSearch?: SearchBookmark;
+  returnSearch: (bookmark: SearchBookmark) => void;
   restoreAt?: number;
   r: Room;
   collection: string;
@@ -1541,36 +1732,142 @@ function Dialog({
     draftKey = thread ? id + ":thread:" + thread : id,
     design = designOf(stylePrefs(id));
   const discussion = useDiscussion(id, thread);
+  const photo = useRoomWall(saved ? "" : id);
+  const [reading, showReading] = state<ReadingSource>();
+  const readWhole = (item: Msg, query = "") => showReading({ item, query });
+  const dismiss = () => showReading(undefined);
+  const viewed = reading &&
+    (c.messages.find((m) => m.seq === reading.item.seq) ?? reading.item);
+  effect(() => {
+    if (viewed?.deleted || (viewed && !viewed.text)) dismiss();
+  }, [viewed]);
   const root = discussion.root;
   const readOnly = !!thread && (!root || !!root.deleted);
-  const [draft, D] = state(c.drafts[draftKey] || ""),
+  const storedDraft = c.drafts[draftKey] || "";
+  const previousDraft = ref(storedDraft);
+  const [normalDraft, D] = state(storedDraft),
     [reply, R] = state<Msg>(),
-    [edit, E] = state<Msg>(),
     [filter, F] = state(0),
-    [query, Q] = state(""),
-    [search, S] = state(false),
-    [results, H] = state<Msg[]>(),
-    [more, M] = state(true),
-    [down, B] = state(false),
-    [upload, U] = state<Row>(),
-    [recording, Rec] = state(false);
+    [finishedAt, finishHistory] = state(-1),
+    [loadingEarlier, loadEarlier] = state(false),
+    [down, B] = state(false);
+  const jump = useMessageJump(id,thread,arrival,
+    (branch,target)=>enterThread(branch,target),()=>tab(1),returnSearch,back);
+  const find = useConversationSearch(r, thread, collection, filter,jump.active,initialSearch);
+  const finding = find.active || jump.active;
+  const search = find.opened && !jump.active;
+  const readThrough = readPosition(r, thread);
+  useReadTarget(id,
+    !covered && jump.first?.via === "pending" && jump.first.seq === jump.target &&
+    jump.items.some(m => m.seq === jump.target) ? jump.target : 0, readThrough);
+  const selection = jump.active ? jump.target : find.selected;
+  const resultsVisible = find.active && !jump.active;
+  const newest = () => {
+    if (!thread && jump.first?.via === "pending") void readTimeline(r, say);
+    atEnd.current = true;
+    jump.clear();
+    find.close();
+    if (saved) { F(0); selectCollection(""); }
+  };
+  const transfer = c.uploads.get(draftKey);
+  const voice = useRecording(!readOnly);
+  const upload = !!transfer, recording = voice.busy;
+  useMediaExitWarning(voice.hasAudio);
+  layout(() => {
+    c.recording = recording;
+    return () => { c.recording = false; };
+  }, [recording]);
   const input = ref<HTMLTextAreaElement>(null),
     box = ref<HTMLDivElement>(null),
     file = ref<HTMLInputElement>(null),
     last = ref(0),
     atEnd = ref(true),
+    geometry = ref({ width: 0, height: 0, content: 0 }),
     offset = ref(0),
-    marker = ref(r.unread ? r.seen : -1),
-    scrollIntent = ref(0),
-    record = ref<MediaRecorder | null>(null),
-    abort = ref<XMLHttpRequest | null>(null);
+    marker = ref(r.unread ? readThrough : -1),
+    scrollIntent = ref(0);
+  const normalScroll = ref(0), wasFinding = ref(false);
+  const finishSearch = () => {
+    find.close();
+    input.current?.focus({preventScroll:true});
+  };
+  const editor = useMessageEdit(draftKey, input);
+  const draft = editor.text ?? normalDraft;
+  const fittedDraft = ref(draft);
+  const edit = editor.message;
+  const body = React.useMemo(() => messageBody(draft), [draft]);
+  const length = React.useMemo(() => symbolCount(body), [body]);
+  const limit = edit?.tasks ? 120 : textLimit;
+  const overLimit = length > limit;
+  const removeCaption = !!edit?.file && !!edit.text && !body;
+  const editTitle = edit?.file
+    ? removeCaption ? "Убрать подпись" : edit.text ? "Изменить подпись" : "Добавить подпись"
+    : edit?.tasks ? "Изменить название списка" : "Изменить";
+  const conflict = editor.conflict !== undefined;
+  const reviewEdit = () => {
+    if (editor.conflict === undefined) return;
+    const current = editor.conflict;
+    sheet(
+      <EditComparison
+        current={current}
+        mine={draft}
+        caption={!!edit?.file}
+        saveMine={() => {
+          close();
+          void editor.save(draft, current);
+        }}
+        keepCurrent={() => {
+          close();
+          editor.end();
+          input.current?.focus();
+        }}
+      />,
+    );
+  };
+  // Refresh an idle composer after another tab edits the same chat. Never
+  // replace a local selection, reply, recording or edit in progress.
+  effect(() => {
+    const previous = previousDraft.current;
+    previousDraft.current = storedDraft;
+    if (previous === storedDraft || reply || recording || upload) return;
+    if (edit) return D(storedDraft);
+    if (document.hasFocus() && document.activeElement === input.current) return;
+    D((visible) => visible === previous ? storedDraft : visible);
+  }, [storedDraft]);
   const other = r.people.find((x) => x.uid !== c.me)?.uid;
   const historyItems = c.messages.filter(m => m.room === id);
   const all = thread ? discussion.items : historyItems.filter(m => !m.thread && (!m.deleted || m.comments > 0));
-  const newComments = new Set(historyItems.filter(m => !m.deleted && m.thread && m.seq > r.seen && m.uid !== c.me).map(m => m.thread));
+  const mainInbox = !!(!saved && !thread && !finding && !search && r.firstUnread && r.lastUnread);
+  const present = mainInbox && all.some(m => m.seq === r.firstUnread);
+  useReadTarget(id, present && !covered ? r.firstUnread! : 0, readThrough, all.at(-1)?.seq || 0);
+  const collectionKey = saved && collection && r.collectionKeys && Object.hasOwn(r.collectionKeys, collection)
+    ? r.collectionKeys[collection] : undefined;
+  const queued = c.queue.filter((x) =>
+    x.room === id && (x.thread || 0) === thread &&
+    (!saved || !collection || (x.collectionKey ? x.collectionKey === collectionKey : x.collection === collection))
+  );
+  const showPendingNotes = saved && !jump.active && !find.term && !find.author && !filter;
+  const outbox = queued.map((item) => (
+    <PendingMessage key={item.cid} item={item} open={() => sheet(
+      <PendingDetails
+        cid={item.cid}
+        close={close}
+        copy={copy}
+        allowDraft={!readOnly && !draft && !reply && !edit && !upload && !recording}
+        onDraft={(text) => {
+          D(text);
+          requestAnimationFrame(() => input.current?.focus());
+        }}
+      />,
+    )} />
+  ));
+  const newComments = unreadRoots(r, historyItems);
   let latest = all.at(-1),
 
-    shown = (results ?? all).filter(
+    shown = jump.active ? (saved ? jump.items.slice().reverse() : jump.items)
+      : finding && find.supported
+      ? (saved ? find.matched : find.matched.slice().reverse())
+      : (finding ? find.matched.slice().reverse() : all).filter(
       (m) =>
         (!m.deleted || (!thread && m.comments > 0)) &&
         (!thread || m.thread === thread) &&
@@ -1583,82 +1880,94 @@ function Dialog({
                   ? m.file && !/^(image|video|audio)/.test(m.mime)
                   : /https?:\/\//.test(m.text))))),
     );
-  if (saved)
+  if (saved && !finding)
     shown = shown
       .slice()
       .sort((a, b) => Number(!!b.pin) - Number(!!a.pin) || b.seq - a.seq);
-  const pinned = !thread && all.findLast((m) => m.pin);
-  const enterThread = (seq: number) => {
+  const pinned = !thread && !c.messagePinAPI && all.findLast((m) => m.pin);
+  const openLinked = (url:string) => {
+    if (upload || recording) return say("Сначала завершите запись или загрузку");
+    dismiss();
+    followLink(url);
+  };
+  const enterThread = (seq: number, target?: JumpTarget) => {
     if (upload || recording) return say("Сначала завершите запись или загрузку");
     close();
-    openThread(seq, !query && !atEnd.current ? box.current?.scrollTop : undefined);
+    openThread(seq, !atEnd.current ? normalScroll.current : undefined, target);
   };
-  const read = () => {
-    if (
-      !document.hidden &&
-      document.hasFocus() &&
-      atEnd.current &&
-      !query &&
-      latest &&
-      r.seen < latest.seq
-    )
-      c.api("ack", { room: id, seq: latest.seq, read: true }).catch(() => {});
+  const followReply = (m: Msg) => {
+    if (thread && m.reply === thread && root) {
+      if (root.deleted) return say("Исходное сообщение удалено");
+      if (root.text) return readWhole(root,m.quote);
+      return say(root.filename || "Исходное сообщение в начале ветки");
+    }
+    jump.show({seq:m.reply,via:"quote",phrase:m.quote});
   };
+  const openSavedSource = (m: Msg) => {
+    if (!c.chat(m.source)) return say("Эта беседа больше недоступна");
+    go(m.source,{seq:m.original,via:"saved"});
+  };
+  const read = useTailReceipt(
+    id, thread, !covered && !saved && !finding && !search && latest && readThrough < latest.seq ? latest.seq : 0,
+    atEnd,
+  );
   const bottom = () => {
     let el = box.current;
     if (!el) return;
     el.scrollTop = saved ? 0 : el.scrollHeight;
+    geometry.current = { width: el.clientWidth, height: el.clientHeight, content: el.scrollHeight };
     atEnd.current = true;
     B(false);
     read();
   };
-  effect(() => {
-    let live = true;
-    H(undefined);
-    if (!query.trim()) return;
-    let t = setTimeout(
-      () =>
-        c
-          .api("search", { room: id, query })
-          .then((v) => {
-            if (live) H(v.messages.reverse());
-          })
-          .catch(say),
-      220,
-    );
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [query, id, c.cursor]);
+  layout(() => {
+    if (wasFinding.current && !finding && !atEnd.current && box.current) {
+      box.current.scrollTop = normalScroll.current;
+    }
+    wasFinding.current = finding;
+  }, [finding]);
   layout(() => {
     if (!thread && restoreAt != null && box.current) {
       atEnd.current = false;
       scrollIntent.current = Date.now();
-      box.current.scrollTop = restoreAt;
+      normalScroll.current = restoreAt;
+      if (!finding) box.current.scrollTop = restoreAt;
       B(true);
     }
   }, []);
   layout(() => {
     let el = box.current;
     if (!el) return;
+    if (finding) return;
     if (offset.current) {
       el.scrollTop = el.scrollHeight - offset.current;
       offset.current = 0;
-    } else if (atEnd.current && !query) bottom();
-  }, [latest?.seq, all[0]?.seq, historyItems.find(m => !m.contextOnly)?.seq, r.seen, query, filter, collection]);
+    } else if (atEnd.current && !finding) bottom();
+  }, [latest?.seq, all[0]?.seq, historyItems.find(m => !m.contextOnly)?.seq, readThrough, finding, filter, collection]);
   layout(() => {
-    let el = input.current;
+    const el = input.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 126) + "px";
-    if (atEnd.current) bottom();
-  }, [draft, readOnly]);
+    fitComposer(el, box.current, fittedDraft.current !== draft);
+    fittedDraft.current = draft;
+    if (atEnd.current && !finding) bottom();
+  }, [draft, readOnly, c.settings.size, !!reply, !!edit, recording, upload, search, conflict]);
+  layout(() => {
+    const el = input.current, dialog = el?.closest(".dialog");
+    if (!el || !dialog) return;
+    let width = dialog.clientWidth, height = dialog.clientHeight;
+    const resize = new ResizeObserver(() => {
+      if (width === dialog.clientWidth && height === dialog.clientHeight) return;
+      width = dialog.clientWidth;
+      height = dialog.clientHeight;
+      fitComposer(el, box.current);
+    });
+    resize.observe(dialog);
+    return () => resize.disconnect();
+  }, [readOnly, recording]);
   effect(() => {
     const resize = () => {
-      if (atEnd.current) bottom();
+      if (atEnd.current && !finding) bottom();
     };
-    window.addEventListener("focus", read);
     let observer = new ResizeObserver(resize);
     observer.observe(box.current!);
     // Reactions and poll controls can change the last message's height
@@ -1669,24 +1978,13 @@ function Dialog({
     if (tail) observer.observe(tail);
     return () => {
       observer.disconnect();
-      removeEventListener("focus", read);
     };
-  }, [latest?.seq, r.seen, query]);
-  effect(
-    () => () => {
-      abort.current?.abort();
-      if (record.current) {
-        record.current.onstop = null;
-        record.current.stream.getTracks().forEach((t) => t.stop());
-      }
-    },
-    [],
-  );
+  }, [latest?.seq, readThrough, finding]);
   const change = (v: string) => {
-    D(v);
-    if (!edit) {
-      c.drafts[draftKey] = v;
-      c.cache();
+    if (edit) editor.change(v);
+    else {
+      D(v);
+      c.setDraft(draftKey, v);
     }
     if (v && c.settings.typing !== false && Date.now() - last.current > 1000) {
       c.emit("typing");
@@ -1696,51 +1994,48 @@ function Dialog({
   const mentions = useMentionCompletion(r, draft, input, change, (uid) => (
     <Avatar uid={uid} size={34} />
   ));
+  const paste = useLargePaste(input, draftKey + ":" + (edit?.seq || 0), draft, change, mentions.refresh);
+  const outgoing = (text: string) => ({
+    room: id,
+    text,
+    reply: reply?.seq,
+    ...(reply?.selectedText ? { quoteText: reply.selectedText } : {}),
+    ...(thread ? { thread } : {}),
+    ...(saved && collection ? { collection, collectionKey } : {}),
+  });
   const send = (extra: Row = {}) => {
     if (readOnly) return;
     if (edit) {
-      if (!draft.trim()) return;
-      if (edit.tasks && Array.from(draft.trim()).length > 120) return say("Сократите заголовок до 120 символов");
-      c.action("edit", { seq: edit.seq, room: id, text: edit.tasks ? draft.trim() : draft });
-      E(undefined);
-      D(c.drafts[draftKey] || "");
+      if (conflict) reviewEdit();
+      else if (!overLimit) void editor.save(draft);
+      return;
     } else {
-      if (!draft.trim() && !extra.file && !extra.text) return;
+      if (!extra.file && !extra.text && (!body || overLimit)) return;
+      const keepDraft = extra.sticker || extra.tasks || (length > 500 && (extra.options || extra.rain));
       c.enqueue({
-        room: id,
-        text: draft,
-        reply: reply?.seq,
-        ...(reply?.selectedText ? {quoteText: reply.selectedText} : {}),
-        ...(thread ? {thread} : {}),
-        collection,
+        ...outgoing(body),
         ...extra,
-      });
-      if (!extra.sticker && !extra.tasks) {
-        D("");
-        c.drafts[draftKey] = "";
-        c.cache();
-      }
+      }, keepDraft ? undefined : {key:draftKey,text:draft});
+      if (!keepDraft) D("");
       R(undefined);
     }
     close();
-    Q("");
-    S(false);
+    jump.clear();
+    find.close();
     atEnd.current = true;
     input.current?.focus();
     requestAnimationFrame(bottom);
   };
-  const openPoll = () => sheet(<PollEditor initial={draft} send={send} />);
+  const openPoll = () => sheet(<PollEditor initial={length > 500 ? "" : draft} send={send} />);
   const setEdit = (m: Msg) => {
     if (upload || recording) return;
-    E(m);
+    editor.begin(m);
     R(undefined);
-    D(m.text);
     input.current?.focus();
   };
   const setReply = (m: Msg, selectedText?: string) => {
-    if (edit) D(c.drafts[draftKey] || "");
+    editor.end();
     R(selectedText ? {...m, selectedText} : m);
-    E(undefined);
     input.current?.focus();
   };
   const chooseQuote = (m: Msg, text: string) => {
@@ -1754,9 +2049,9 @@ function Dialog({
     else sheet(<QuotePicker message={m} onChoose={chooseQuote} />);
   };
   const cancelEdit = () => {
+    if (editor.saving) return;
     R(undefined);
-    if (edit) D(c.drafts[draftKey] || "");
-    E(undefined);
+    editor.end();
   };
   effect(() => {
     function shortcut(e: KeyboardEvent) {
@@ -1767,14 +2062,30 @@ function Dialog({
       )
         return;
       const cmd = e.metaKey || e.ctrlKey;
+      if (cmd && e.shiftKey && e.code === "KeyF" && c.forwardAPI && !viewerVisible() && !recording) {
+        const active = document.activeElement?.closest("article[id]") ||
+          document.querySelector("article[id]:hover");
+        const item = active
+          ? shown.find((m) => "m" + m.seq === active.id && !m.deleted)
+          : saved ? shown.find((m) => !m.deleted) : shown.findLast((m) => !m.deleted);
+        if (item) {
+          e.preventDefault();
+          forwardSelection(item, shown);
+        }
+        return;
+      }
       if (cmd && e.code === "KeyF") {
         e.preventDefault();
-        S(true);
+        jump.clear();
+        find.open();
         requestAnimationFrame(() =>
           document
             .querySelector<HTMLInputElement>(".dialog .search input")
             ?.select(),
         );
+      } else if (cmd && e.code === "KeyG" && resultsVisible && !viewerVisible()) {
+        e.preventDefault();
+        if (!find.loading) find.step(e.shiftKey ? -1 : 1);
       } else if (
         cmd &&
         e.altKey &&
@@ -1790,48 +2101,38 @@ function Dialog({
         setReply(latest);
       } else if (e.key === "Escape") {
         e.preventDefault();
-        if (edit || reply) cancelEdit();
-        else if (search) {
-          S(false);
-          Q("");
-          input.current?.focus();
-        } else back();
+        if (jump.active) jump.dismiss();
+        else if (search) finishSearch();
+        else if (edit || reply) cancelEdit();
+        else back();
       }
     }
     addEventListener("keydown", shortcut);
     return () => removeEventListener("keydown", shortcut);
   });
-  const attach = (f: File) => {
-    if (readOnly || !f || abort.current || edit) return;
-    if (f.size > 50 * 1024 * 1024 || !f.size)
-      return say("Выберите файл от 1 байта до 50 МБ");
-    const x = (abort.current = new XMLHttpRequest());
-    U({ f, p: 0 });
-    x.open(
-      "POST",
-      "/api/v1/upload?room=" + id + "&name=" + encodeURIComponent(f.name),
-    );
-    x.setRequestHeader("X-XCN", c.node);
-    x.upload.onprogress = (e) =>
-      U({ f, p: Math.round((e.loaded / f.size) * 100) });
-    x.onloadend = () => {
-      abort.current = null;
-      let d: Row = {};
-      try {
-        d = JSON.parse(x.response);
-      } catch {}
-      if (d.file) {
-        U(undefined);
-        send({ file: d.file });
-      } else if (!x.status && x.readyState === 0) U(undefined);
-      else U({ f, error: d.error || "Загрузка прервана" });
-    };
-    x.onabort = () => {
-      x.onloadend = null;
-      abort.current = null;
-      U(undefined);
-    };
-    x.send(f);
+  layout(() => c.uploads.subscribe(draftKey, ({data, draft: source}, cleared) => {
+    if (cleared) D((current) => current === source?.text ? "" : current);
+    R((current) => current?.seq === data.reply && current?.selectedText === data.quoteText
+      ? undefined : current);
+    if (atEnd.current && !finding) requestAnimationFrame(bottom);
+  }));
+  const sendTextDocument = () => {
+    if (readOnly || edit || !overLimit || upload || recording) return;
+    c.uploads.begin(draftKey, { ...outgoing(""), localText: draft }, textDocument(draft));
+  };
+  const attach = (f: File | Promise<File>, voiceMessage = false) => {
+    if (readOnly || !f || upload || recording || edit) return;
+    if (overLimit && !voiceMessage)
+      return say("Сократите подпись или отправьте длинный текст файлом");
+    c.uploads.begin(draftKey, outgoing(voiceMessage ? "" : draft), f);
+  };
+  const attachFiles = (selected: FileList) => {
+    if (!selected.length || readOnly || edit || recording || upload) return;
+    if (selected.length === 1) return attach(selected[0]);
+    if (selected.length > 100) return say("Выберите до 10 файлов за один раз.");
+    const title = c.title(r) + (thread ? " · Ветка" : saved && collection ? " · " + collection : "");
+    sheet(<AttachmentReview files={Array.from(selected)} title={title} draft={draft}
+      replying={!!reply} commit={c.uploads.review(draftKey, outgoing(draft))} close={close}/>);
   };
   const choose = (accept: string) => {
     close();
@@ -1839,65 +2140,32 @@ function Dialog({
     f.accept = accept;
     f.click();
   };
-  const mic = async () => {
-    if (
-      !isSecureContext ||
-      !navigator.mediaDevices?.getUserMedia ||
-      !window.MediaRecorder
-    ) {
-      choose("audio/*");
-      return;
-    }
-    try {
-      let stream = await navigator.mediaDevices.getUserMedia({ audio: true }),
-        rec = (record.current = new MediaRecorder(stream,
-          MediaRecorder.isTypeSupported("audio/mp4") ? {mimeType:"audio/mp4"} : undefined)),
-        chunks: Blob[] = [];
-      rec.ondataavailable = (e) => chunks.push(e.data);
-      rec.onstop = () => {
-        attach(
-          new File(
-            chunks,
-            "Голосовое." + (rec.mimeType.includes("mp4") ? "m4a" : "webm"),
-            { type: rec.mimeType },
-          ),
-        );
-      };
-      rec.start();
-      Rec(true);
-    } catch {
-      say("Микрофон недоступен. Выберите аудиофайл.");
-      choose("audio/*");
-    }
-  };
-  const endRecord = (cancel: boolean) => {
-    let a = record.current!;
-    if (cancel) a.onstop = null;
-    a.stop();
-    a.stream.getTracks().forEach((t) => t.stop());
-    record.current = null;
-    Rec(false);
-  };
+  const mic = () => voice.begin((file) => attach(file, true), () => choose("audio/*"));
   const older = async () => {
     if (thread) return discussion.older(() => {
       const el = box.current;
       if (el) offset.current = el.scrollHeight - el.scrollTop;
     });
-    let oldest = historyItems.find((m) => !m.contextOnly);
-    if (!oldest) return;
-    const d = await c.action("history", { room: id, before: oldest.seq });
-    if (!d) return;
-    let el = box.current;
-    if (!el) return;
-    const pageSize = d.messages.filter((m: Msg) => !m.contextOnly).length;
-    if (pageSize && !saved) offset.current = el.scrollHeight - el.scrollTop;
-    M(pageSize === 60);
-    c.mergeMessages(d.messages);
+    const oldest = historyItems.find((m) => !m.contextOnly);
+    if (!oldest || loadingEarlier) return;
+    const generation = c.historyGeneration, start = c.cursor;
+    loadEarlier(true);
+    try {
+      const d = await c.action("history", { room: id, before: oldest.seq });
+      const el = box.current;
+      if (!d || !el || generation !== c.historyGeneration || !c.chat(id)) return;
+      const pageSize = d.messages.filter((m: Msg) => !m.contextOnly).length;
+      if (pageSize && !saved && !wasFinding.current) offset.current = el.scrollHeight - el.scrollTop;
+      finishHistory(pageSize === 60 ? -1 : generation);
+      c.mergeMessages(c.historyRows(id, d.messages, d.cursor ?? start));
+    } finally {
+      loadEarlier(false);
+    }
   };
-  const moreButton = (thread ? discussion.hasOlder : more &&
+  const moreButton = (thread ? discussion.hasOlder : finishedAt !== c.historyGeneration &&
     historyItems.filter(m => !m.contextOnly).length >= 60) &&
-    !query && (
-      <button className="more" onClick={older} disabled={discussion.loadingOlder}>
+    !finding && (
+      <button className="more" onClick={older} disabled={discussion.loadingOlder || loadingEarlier}>
         {thread ? "Предыдущие комментарии" : "Загрузить ещё"}
       </button>
     );
@@ -1905,14 +2173,38 @@ function Dialog({
     <section
       className={"dialog " + (saved ? "saved" : thread ? "threadView" : "")}
       {...designProps(design)}
+      {...wallProps(photo)}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        attach(e.dataTransfer.files[0]);
+        attachFiles(e.dataTransfer.files);
       }}
     >
+      {reading && viewed && !viewed.deleted && viewed.text && (
+        <MessageReader
+          original={reading}
+          follow={openLinked}
+          item={viewed}
+          close={dismiss}
+          reply={readOnly || recording || !!edit ? undefined : (selected) => {
+            dismiss();
+            window.getSelection()?.removeAllRanges();
+            setReply(viewed, selected);
+            requestAnimationFrame(() => input.current?.focus());
+          }}
+          pick={readOnly || recording || !!edit ? undefined : () => {
+            dismiss();
+            quotePicker(viewed);
+          }}
+          mention={(uid) => {
+            dismiss();
+            showMention(uid);
+          }}
+        />
+      )}
+      <WallPicture photo={photo} />
       {!saved && <Texture kind={design.pattern} strength={design.intensity} />}
-      {!saved && <LiveWallpaper fx={design.motionFX} />}
+      {!saved && <LiveWallpaper fx={design.motionFX} paused={covered} />}
       <header>
         <Btn icon={ChevronLeft} label={thread ? "Назад к чату" : "Назад"} cls={thread ? "" : "mobile"} on={back} />
         {thread ? (
@@ -1923,7 +2215,9 @@ function Dialog({
         ) : saved ? (
           <>
             <Bookmark />
-            <h2>Избранное</h2>
+            <h2 className="savedTitle">Избранное
+              {collection && <small title={collection}>{collection}</small>}
+            </h2>
             <Btn
               icon={Layers}
               label="Подборки"
@@ -1946,9 +2240,7 @@ function Dialog({
                 <small>
                   {c.typing ||
                     (r.kind === "direct"
-                      ? c.user(other).online
-                        ? "В сети"
-                        : "Не в сети"
+                      ? c.presence(c.user(other))
                       : countPeople(r.people.length))}
                 </small>
               </span>
@@ -1965,8 +2257,8 @@ function Dialog({
           icon={Search}
           label="Найти в переписке"
           on={() => {
-            Q("");
-            S(!search);
+            if (search) finishSearch();
+            else {jump.clear();find.open()}
           }}
         />
         {!saved && !thread && (
@@ -1978,25 +2270,51 @@ function Dialog({
           />
         )}
       </header>
-      {thread > 0 && root && <ThreadRoot m={root} quote={() => quotePicker(root, selectedFor(root))} reply={() => setReply(root)}/>}
+      {thread > 0 && root && (
+        <ThreadRoot
+          m={root}
+          read={needsReading(root.text) ? () => readWhole(root) : undefined}
+          quote={() => quotePicker(root, selectedFor(root))}
+          reply={() => setReply(root)}
+        />
+      )}
       {thread > 0 && discussion.error && (
         <button className="notice" onClick={discussion.retry}>{discussion.error} · Повторить</button>
       )}
-      {!readOnly && <QuoteShortcut items={root ? [root, ...shown] : shown} onChoose={chooseQuote}/>}
-      {search && (
-        <SearchBox
-          autoFocus
-          value={query}
-          set={Q}
-          hint={saved ? "Поиск в избранном" : thread ? "Поиск в ветке" : "Поиск в чате"}
-        />
+      {!readOnly && !reading && <QuoteShortcut items={root ? [root, ...shown] : shown} onChoose={chooseQuote}/>}
+      {jump.active && <JumpHeader jump={jump} latest={newest} />}
+      {!saved && !thread && !finding && !search && r.later && (
+        <LaterBar room={r} open={()=>{
+          const mark=r.later;
+          if (!mark) return;
+          const target: JumpTarget = {seq:mark.seq,via:"later"};
+          if (mark.thread) enterThread(mark.thread,target);
+          else jump.show(target);
+        }} />
       )}
-      {saved && (
-        <div className="chips">
+      {mainInbox && <MainInbox room={r} report={say} open={seq=>jump.show({seq,via:"pending"})}/>}
+      {!saved && !thread && !finding && !search && r.unread > 0 &&
+        <ThreadInbox room={r} open={(root,seq) => enterThread(root,{seq,via:"pending"})}/>}
+      {search && <SearchControls find={find} close={finishSearch} />}
+      {saved && !jump.active && (
+        <div className="chips savedFilters">
+          {(r.messagePin || filter === 4) && (
+            <button
+              className={filter === 4 ? "chosen savedPin" : "savedPin"}
+              aria-pressed={filter === 4}
+              aria-label="Закреплённые записи"
+              title="Закреплённые записи"
+              onClick={() => F(filter === 4 ? 0 : 4)}
+            >
+              <Pin size={14} />
+              {!collection && r.messagePin && <span>{r.messagePin.count}</span>}
+            </button>
+          )}
           {["Все", "Медиа", "Файлы", "Ссылки"].map((x, i) => (
             <button
               key={x}
               className={i === filter ? "chosen" : ""}
+              aria-pressed={i === filter}
               onClick={() => F(i)}
             >
               {x}
@@ -2004,7 +2322,20 @@ function Dialog({
           ))}
         </div>
       )}
-      {pinned && !saved && (
+      {!saved && !thread && !finding && !search && r.messagePin && (
+        <MessagePin
+          mark={r.messagePin}
+          open={() => {
+            const mark = r.messagePin;
+            if (!mark) return;
+            const target: JumpTarget = {seq:mark.seq, via:"pin"};
+            if (mark.thread) enterThread(mark.thread, target);
+            else jump.show(target);
+          }}
+          list={() => { find.open(); find.category("pinned"); }}
+        />
+      )}
+      {pinned && !saved && !finding && !search && (
         <button
           className="pin"
           onClick={() => {
@@ -2015,7 +2346,7 @@ function Dialog({
           }}
         >
           <Pin size={16} />
-          {preview(pinned)}
+          {chatPreview(preview(pinned))}
         </button>
       )}
       <div
@@ -2035,17 +2366,27 @@ function Dialog({
           scrollIntent.current = Date.now();
         }}
         onLoadCapture={() => {
-          if (atEnd.current && !query) requestAnimationFrame(bottom);
+          if (atEnd.current && !finding) requestAnimationFrame(bottom);
         }}
         onScroll={(e) => {
+          if (finding) return;
           let el = e.currentTarget;
+          normalScroll.current = el.scrollTop;
+          const prev = geometry.current;
+          const now = { width: el.clientWidth, height: el.clientHeight, content: el.scrollHeight };
+          geometry.current = now;
+          // Only correct a layout change. Keyboard focus, assistive navigation
+          // and the native scrollbar can move without a preceding touch/wheel.
+          const changed = prev.width !== now.width ||
+            prev.height !== now.height || prev.content !== now.content;
           if (
             atEnd.current &&
+            changed &&
             Date.now() - scrollIntent.current > 900 &&
-            !query
+            !finding
           ) {
             if (!saved && el.scrollHeight - el.scrollTop - el.clientHeight > 2)
-              requestAnimationFrame(bottom);
+              requestAnimationFrame(() => { if (atEnd.current) bottom(); });
             return;
           }
           atEnd.current =
@@ -2057,24 +2398,29 @@ function Dialog({
         }}
       >
         {!saved && moreButton}
-        {!shown.length && thread > 0 && (
+        {showPendingNotes && outbox}
+        {jump.active && <JumpEdge jump={jump} older={!saved} />}
+        {jump.active && <JumpNotice jump={jump} />}
+        {resultsVisible && <SearchPageButton find={find} older={!saved} />}
+        {resultsVisible && !(showPendingNotes && queued.length && !find.error) && <SearchNotice find={find} />}
+        {!finding && !shown.length && !queued.length && thread > 0 && (
           <div className="empty threadEmpty">
             <MessagesSquare size={30} />
-            <h3>{discussion.error ? "Не удалось загрузить ветку" : !root ? "Загрузка…" : query ? "Ничего не найдено" : "Нет комментариев"}</h3>
-            {!query && !readOnly && "Напишите первый комментарий"}
+            <h3>{discussion.error ? "Не удалось загрузить ветку" : !root ? "Загрузка…" : "Нет комментариев"}</h3>
+            {!finding && !readOnly && "Напишите первый комментарий"}
           </div>
         )}
-        {!shown.length && !thread && (
+        {!finding && !shown.length && !queued.length && !thread && (
           <div className="empty">
             <MessageCircle size={34} />
             <h3>
-              {query || filter
+              {filter
                 ? "Ничего не найдено"
                 : saved
                   ? "Сохраните что-нибудь"
                   : "Начните разговор"}
             </h3>
-            {!query &&
+            {!finding &&
               !filter &&
               (saved ? (
                 "Добавьте заметку или сохраните сообщение из чата."
@@ -2088,40 +2434,34 @@ function Dialog({
         {shown.map((m, i) => {
           let mine = m.uid === c.me && !saved,
             prev = shown[i - 1],
-            date = new Date(m.time).toLocaleDateString("ru", {
-              day: "numeric",
-              month: "long",
-            }),
-            first =
-              !prev ||
-              date !==
-                new Date(prev.time).toLocaleDateString("ru", {
-                  day: "numeric",
-                  month: "long",
-                }),
-            group =
-              !first &&
-              !saved &&
-              prev?.uid === m.uid &&
-              Date.parse(m.time) - Date.parse(prev.time) < 180000;
+            instant = stamp(m.time),
+            prior = stamp(prev?.time),
+            first = !prev || instant.day !== prior.day,
+            elapsed = instant.at - prior.at,
+            group = !first && !saved && prev?.uid === m.uid && elapsed >= 0 && elapsed < 180000;
           if (m.deleted) return (
             <div key={m.seq} className="deletedThread">
               <span>{removedRoot}</span>
               <ThreadButton count={m.comments} unread={newComments.has(m.seq)} onOpen={() => enterThread(m.seq)} />
             </div>
           );
+          const query = jump.active ? m.seq===jump.target ? jump.highlighted : "" : find.term;
           if (!thread && m.thread) return (
-            <button className="threadSearchLink" key={m.seq} onClick={() => enterThread(m.thread)}>
+            <button className="threadSearchLink" key={m.seq} id={"m"+m.seq}
+              aria-current={m.seq === selection || undefined}
+              onClick={() => enterThread(m.thread, {seq:m.seq,via:"thread",phrase:find.term,bookmark:find.bookmark(m.seq)})}>
               <MessagesSquare size={17} /><span>Ветка · {c.user(m.uid).name}<strong>{preview(m)}</strong></span><ChevronRight size={17}/>
             </button>
           );
           const selected = () => selectedFor(m);
           const sticker = stickerIndex.get(m.sticker);
+          const rain = m.rain && rainEnabled();
+          const compactRain = rain && needsReading(m.text);
           const menu = () => {
             const text = selected();
             sheet(
               <MessageMenu
-                m={m}
+                m={m} nearby={shown}
                 reply={() => setReply(m)}
                 edit={() => setEdit(m)}
                 readOnly={readOnly}
@@ -2132,21 +2472,21 @@ function Dialog({
             );
           };
           let reactions = Object.values(m.reactions || {}) as string[],
-            seen = r.people.filter(
-              (p) => p.uid !== c.me && p.seen >= m.seq,
-            ).length,
+            seen = readByOthers(r, m),
             delivered = r.people.some((p) => p.uid !== c.me && p.got >= m.seq),
             author = saved ? m.author || m.uid : m.uid;
           return (
             <React.Fragment key={m.seq}>
-              {!saved && first && <div className="date">{date}</div>}
-              {!saved &&
+              {!saved && first && <div className="date">{instant.label}</div>}
+              {!saved && !finding &&
                 marker.current >= 0 &&
                 m.seq > marker.current &&
                 (!prev || prev.seq <= marker.current) &&
                 !mine && <div className="unread">Непрочитанные</div>}
               <article
                 id={"m" + m.seq}
+                data-context-only={m.contextOnly || undefined}
+                aria-current={m.seq === selection || undefined}
                 className={
                   (mine ? "own " : "") +
                   (m.mentions?.includes(c.me) ? "mentioned " : "") +
@@ -2177,20 +2517,13 @@ function Dialog({
                     <Avatar uid={author} size={saved ? 32 : 36} />
                   ))}
                 <div className="content">
-                  {!mine && !group && (
+                  {saved ? (
+                    <SavedHeading item={m} author={author} collection={collection} />
+                  ) : !mine && !group ? (
                     <strong className="sender" style={{ color: color(author) }}>
                       {author === c.me ? "Вы" : c.user(author).name}
-                      {saved && (
-                        <small>
-                          {" "}
-                          · {m.source
-                            ? c.title(c.chat(m.source))
-                            : "Заметка"}{" "}
-                          {m.collection}
-                        </small>
-                      )}
                     </strong>
-                  )}
+                  ) : null}
                   <div
                     className={
                       "bubble" +
@@ -2206,9 +2539,15 @@ function Dialog({
                         menu();
                     }}
                   >
+                    {m.forwarded && <ForwardLabel message={m} />}
                     {m.quote && (
                       <blockquote>
-                        {c.user(m.author).name} · {m.quote}
+                        {m.reply && c.aroundAPI ? (
+                          <button className="quoteSource" title="Перейти к исходному сообщению"
+                            onClick={()=>followReply(m)}>
+                            <strong>{c.user(m.author).name}</strong> · {m.quote}
+                          </button>
+                        ) : <>{c.user(m.author).name} · {m.quote}</>}
                       </blockquote>
                     )}
                     {m.file && <Attachment m={m} />}
@@ -2227,28 +2566,33 @@ function Dialog({
                       <Poll m={readOnly ? {...m,closed:true} : m} show={sheet} />
                     ) : m.tasks ? (
                       <TaskCard m={m} readOnly={readOnly || saved} />
-                    ) : m.rain && rainEnabled() ? (
-                      <button
-                        className="rainText"
-                        onClick={() =>
-                          sheet(
-                            <>
-                              <h2>Текст с дождём</h2>
-                              <RainText text={m.text} />
-                            </>,
-                          )
-                        }
-                      >
-                        <CloudRain size={18} />
-                        <span className="body">{m.text}</span>
-                      </button>
+                    ) : rain ? (
+                      <>
+                        {compactRain && (
+                          <MessageBody item={m} query={query} read={readWhole} follow={openLinked} mention={showMention} />
+                        )}
+                        <button
+                          className="rainText"
+                          onClick={() =>
+                            sheet(
+                              <>
+                                <h2>Текст с дождём</h2>
+                                <RainText text={m.text} />
+                              </>,
+                            )
+                          }
+                        >
+                          <CloudRain size={18} />
+                          {compactRain ? <span>Открыть с дождём</span> : <span className="body">{m.text}</span>}
+                        </button>
+                      </>
                     ) : (
-                      <span className="body" data-quote-source={m.seq}>{rich(m.text, m.mentions)}</span>
+                      <MessageBody item={m} query={query} read={readWhole} follow={openLinked} mention={showMention} />
                     )}
-                    <span
+                    {!saved && <span
                       className="time"
                       title={
-                        seen
+                        !mine ? instant.full : seen
                           ? "Прочитано"
                           : delivered
                             ? "Доставлено"
@@ -2257,7 +2601,9 @@ function Dialog({
                     >
                       {m.pin && <Pin size={13} />}
                       {m.edited ? "изм. " : ""}
-                      {when(m, saved)}
+                      <time dateTime={m.time} title={instant.full}>
+                        {instant.time}
+                      </time>
                       {mine &&
                         (delivered ? (
                           <CheckCheck
@@ -2267,7 +2613,7 @@ function Dialog({
                         ) : (
                           <Check size={14} />
                         ))}
-                    </span>
+                    </span>}
                   </div>
                   {reactions.length > 0 && (
                     <div className="react">
@@ -2291,6 +2637,10 @@ function Dialog({
                       ))}
                     </div>
                   )}
+                  {resultsVisible && c.aroundAPI>0 &&
+                    <ContextLink go={()=>{find.select(m.seq);jump.show({seq:m.seq,via:"search",phrase:find.term})}}/>}
+                  {saved && m.source && m.original && c.aroundAPI>0 &&
+                    <ContextLink saved go={()=>openSavedSource(m)}/>}
                   {!saved && !thread && m.comments > 0 && (
                     <ThreadButton count={m.comments} unread={newComments.has(m.seq)} onOpen={() => enterThread(m.seq)}/>
                   )}
@@ -2305,118 +2655,64 @@ function Dialog({
           );
         })}
         {saved && moreButton}
-        {c.queue
-          .filter(
-            (x) => x.room === id && (x.thread || 0) === thread &&
-              !c.messages.some((m) => m.cid === x.cid) && !all.some(m => m.cid === x.cid),
-          )
-          .map((x) => (
-            <button
-              className="pending"
-              key={x.cid}
-              onClick={() => {
-                sheet(
-                  <>
-                    <h2>Очередь отправки</h2>
-                    <p>
-                      {x.error || "Сообщение будет отправлено при подключении."}
-                    </p>
-                    <RowBtn
-                      icon={RefreshCw}
-                      on={() => {
-                        delete x.error;
-                        c.cache();
-                        update();
-                        c.flush();
-                        close();
-                      }}
-                    >
-                      Повторить отправку
-                    </RowBtn>
-                    <RowBtn
-                      icon={Trash2}
-                      cls="danger"
-                      on={() => {
-                        c.queue = c.queue.filter((q) => q.cid !== x.cid);
-                        c.cache();
-                        update();
-                        close();
-                      }}
-                    >
-                      Убрать из очереди
-                    </RowBtn>
-                  </>,
-                );
-              }}
-            >
-              {x.design ? "Оформление чата" : x.text} · {x.error || "В очереди"}
-            </button>
-          ))}
+        {jump.active && <JumpEdge jump={jump} older={saved} />}
+        {resultsVisible && <SearchPageButton find={find} older={saved} />}
+        {!saved && !finding && outbox}
       </div>
-      {down && (
-        <Btn
-          icon={saved ? ArrowUp : ArrowDown}
-          cls="down"
-          label="К новым"
-          on={bottom}
-        />
+      {down && !finding && (
+        <div className="jumpDock">
+          <Btn
+            icon={saved ? ArrowUp : ArrowDown}
+            cls="down"
+            label="К новым"
+            on={bottom}
+          />
+        </div>
       )}
       {c.together && !saved && !thread && <Together />}
       {!readOnly && <>
       {(reply || edit) && (
-        <div className="bar replyPreview">
+        <div className={"bar replyPreview" + (conflict || editor.issue ? " withIssue" : "")}>
           {reply?.selectedText ? <Quote size={17}/> : edit ? <Pencil size={17}/> : <Reply size={17}/>}
-          <span>
-            <strong>{edit?.tasks ? "Изменить название списка" : edit ? "Изменить" : reply ? c.user(reply.uid).name : "Ответ"}</strong>
-            {reply?.selectedText || preview(edit || reply)}
-          </span>
-          <Btn icon={X} label="Отмена" on={cancelEdit} />
-        </div>
-      )}
-      {upload && (
-        <div className="bar">
-          <span>
-            {upload.f.name} · {upload.error || upload.p + "%"}
-          </span>
-          {upload.error && (
-            <Btn
-              icon={RefreshCw}
-              label="Повторить"
-              on={() => attach(upload.f)}
-            />
+          {conflict || editor.issue ? (
+            <span className="editIssue" role="alert">
+              <strong>{conflict ? "Две версии" : "Правка не сохранена"}</strong>
+              {conflict ? "В чате уже другой текст" : editor.issue}
+            </span>
+          ) : (
+            <span>
+              <strong>{editor.saving ? "Сохраняем…" : edit ? editTitle : reply ? c.user(reply.uid).name : "Ответ"}</strong>
+              {reply?.selectedText || preview(edit || reply)}
+            </span>
           )}
-          <Btn
-            icon={X}
-            label="Отмена"
-            on={() => {
-              abort.current?.abort();
-              U(undefined);
-            }}
-          />
+          {conflict && <button className="compareEdit" onClick={reviewEdit}>Сравнить</button>}
+          {!conflict && editor.issue && draft && (
+            <Btn icon={Copy} label="Скопировать правку" on={() => copy(draft)} />
+          )}
+          <Btn icon={X} label="Отмена" disabled={editor.saving} on={cancelEdit} />
         </div>
       )}
-      {recording && (
-        <div className="bar">
-          <span>Идёт запись…</span>
-          <Btn
-            icon={Trash2}
-            label="Отменить запись"
-            on={() => endRecord(true)}
-          />
-          <Btn
-            icon={ArrowUp}
-            label="Отправить запись"
-            on={() => endRecord(false)}
-          />
-        </div>
+      {!thread && !saved && <ThreadTransfer room={id} open={openThread}/>}
+      {transfer && <TransferBar item={transfer}/>}
+      {!recording && !transfer && (
+        <MessageLength
+          count={length}
+          limit={limit}
+          editing={!!edit}
+          copy={() => copy(draft)}
+          send={sendTextDocument}
+          undo={paste.undo}
+        />
       )}
-      <footer>
+      {voice.panel}
+      <footer style={recording ? { display: "none" } : undefined}>
         <input
           type="file"
+          multiple
           hidden
           ref={file}
           onChange={(e) => {
-            if (e.target.files?.length) attach(e.target.files[0]);
+            if (e.target.files?.length) attachFiles(e.target.files);
             e.target.value = "";
           }}
         />
@@ -2450,7 +2746,7 @@ function Dialog({
                 {rainEnabled() && (
                   <RowBtn
                     icon={CloudRain}
-                    on={() => sheet(<RainEditor initial={draft} send={send} />)}
+                    on={() => sheet(<RainEditor initial={length > 500 ? "" : draft} send={send} />)}
                   >
                     Текст с дождём
                   </RowBtn>
@@ -2467,13 +2763,15 @@ function Dialog({
             {...mentions.fieldProps}
             rows={1}
             value={draft}
-            maxLength={12000}
-            placeholder={saved ? "Добавить заметку" : thread ? "Комментарий" : "Сообщение"}
+            aria-invalid={overLimit}
+            aria-describedby={overLimit && !recording && !transfer ? "composer-length" : undefined}
+            placeholder={edit?.file ? "Подпись" : saved ? "Добавить заметку" : thread ? "Комментарий" : "Сообщение"}
             onPaste={(e) => {
-              let f = e.clipboardData.files[0];
-              if (f) {
+              if (e.clipboardData.files.length) {
                 e.preventDefault();
-                attach(f);
+                attachFiles(e.clipboardData.files);
+              } else if (paste.insert(e.clipboardData.getData("text/plain"))) {
+                e.preventDefault();
               }
             }}
             onChange={(e) => {
@@ -2481,7 +2779,7 @@ function Dialog({
               mentions.refresh(e.currentTarget);
             }}
             onKeyDown={(e) => {
-              if (mentions.handleKey(e)) return;
+              if (paste.handleUndo(e) || mentions.handleKey(e)) return;
               if (
                 e.key === "ArrowUp" &&
                 !draft &&
@@ -2542,12 +2840,21 @@ function Dialog({
             }
           />
         </div>
-        {draft.trim() ? (
+        {edit ? (
+          <Btn
+            icon={conflict ? Columns2 : Check}
+            cls="send"
+            label={conflict ? "Сравнить версии" : removeCaption ? "Убрать подпись" : "Сохранить изменения"}
+            disabled={!!editor.saving || (!conflict && (overLimit || (!body && !removeCaption)))}
+            aria-busy={!!editor.saving}
+            on={() => send()}
+          />
+        ) : body ? (
           <Btn
             icon={ArrowUp}
             cls="send"
             label="Отправить"
-            disabled={!!upload || recording}
+            disabled={!!upload || recording || overLimit}
             on={() => send()}
             {...hold((anchor) =>
               sheet(
@@ -2561,7 +2868,7 @@ function Dialog({
         ) : (
           <Btn
             icon={Mic}
-            label={isSecureContext ? "Голосовое" : "Выбрать аудиофайл"}
+            label={voice.supported ? "Голосовое" : "Выбрать аудиофайл"}
             disabled={recording || !!upload || !!edit}
             on={mic}
           />
@@ -2572,14 +2879,17 @@ function Dialog({
   );
 }
 
-function Colors({ value, set }: { value: string; set: (v: string) => void }) {
+function Colors({ value, set, neutral = false }: {
+  value: string; set: (v: string) => void; neutral?: boolean;
+}) {
+  const choices = neutral ? [...palette, "#ababba"] : palette;
   return (
     <div className="colors">
-      {palette.map((x, i) => (
+      {choices.map((x, i) => (
         <button
           key={x}
-          aria-label={accentNames[i]}
-          title={accentNames[i]}
+          aria-label={accentNames[i] ?? "Серый"}
+          title={accentNames[i] ?? "Серый"}
           aria-pressed={x === value}
           style={{ background: x }}
           onClick={() => set(x)}
@@ -2603,210 +2913,44 @@ function Toggle({ label, value, set }: any) {
     </label>
   );
 }
-function Folders() {
-  let drag = ref("");
-  function move(id: string, to: number) {
-    let list = [...c.folders];
-    let [item] = list.splice(
-      list.findIndex((x) => x.id === id),
-      1,
-    );
-    if (item && to >= 0) {
-      list.splice(to, 0, item);
-      c.pref("folders", list);
-    }
-  }
-  return (
-    <>
-      <h2>Папки чатов</h2>
-      {c.folders.map((x, i) => (
-        <div
-          className="row folder"
-          draggable
-          key={x.id}
-          onDragStart={() => (drag.current = x.id)}
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={() => move(drag.current, i)}
-        >
-          <button onClick={() => tab(2, x.id)}>
-            <FolderIcon color={x.color} />
-            <span>{x.title}</span>
-            <small>{sorted(x).length}</small>
-          </button>
-          <Btn
-            icon={GripVertical}
-            label="Поднять выше"
-            on={() => move(x.id, i ? i - 1 : c.folders.length - 1)}
-          />
-        </div>
-      ))}
-      <RowBtn icon={FolderPlus} cls="green" on={() => tab(2, "new")}>
-        Создать папку
-      </RowBtn>
-    </>
-  );
-}
-function FolderEdit({ id, back }: any) {
-  let [x, S] = state<Folder>(
-    c.folders.find((x) => x.id === id) || {
-      id: uuid(),
-      title: "",
-      color: palette[0],
-      sort: 0,
-      hide: false,
-      ids: [],
-    },
-  );
-  function save(remove = false) {
-    let list = c.folders
-      .filter((f) => !remove || f.id !== id)
-      .map((f) => (f.id === id ? x : f));
-    if (id === "new") list.push(x);
-    c.pref("folders", list);
-    back();
-  }
-  return (
-    <div className="detail scroll">
-      <h2>
-        <Btn icon={ChevronLeft} label="Назад" on={back} />
-        {id === "new" ? "Создать папку" : "Изменить папку"}
-      </h2>
-      <h3>Название</h3>
-      <input
-        value={x.title}
-        maxLength={28}
-        onChange={(e) => S({ ...x, title: e.target.value })}
-      />
-      <h3>Цвет папки</h3>
-      <Colors value={x.color} set={(color) => S({ ...x, color })} />
-      <h3>Сортировка</h3>
-      <select
-        value={x.sort}
-        onChange={(e) => S({ ...x, sort: +e.target.value })}
-      >
-        {["Сначала новые", "Сначала непрочитанные", "По названию"].map(
-          (s, i) => (
-            <option key={s} value={i}>
-              {s}
-            </option>
-          ),
-        )}
-      </select>
-      <h3>Чаты в папке</h3>
-      {c.rooms
-        .filter((r) => r.kind !== "saved")
-        .map((r) => (
-          <label key={r.id} className="row">
-            <Avatar room={r} size={38} />
-            <span>{c.title(r)}</span>
-            <input
-              type="checkbox"
-              disabled={
-                id === "all" || (id === "private" && r.kind === "direct")
-              }
-              checked={
-                id === "all" ||
-                (id === "private" && r.kind === "direct") ||
-                x.ids.includes(r.id)
-              }
-              onChange={() =>
-                S({
-                  ...x,
-                  ids: x.ids.includes(r.id)
-                    ? x.ids.filter((t) => t !== r.id)
-                    : [...x.ids, r.id],
-                })
-              }
-            />
-          </label>
-        ))}
-      <Toggle
-        label="Скрыть прочитанные"
-        value={x.hide}
-        set={(hide: boolean) => S({ ...x, hide })}
-      />
-      <button
-        disabled={!x.title.trim()}
-        className="primary"
-        onClick={() => save()}
-      >
-        Сохранить
-      </button>
-      {!["all", "new"].includes(id) && (
-        <button
-          className="link danger"
-          onClick={() => {
-            confirmAction(
-              "Удалить папку?",
-              "Папка «" +
-                x.title +
-                "» исчезнет со всех устройств. Чаты сохранятся.",
-              "Удалить",
-              () => save(true),
-            );
-          }}
-        >
-          Удалить папку
-        </button>
-      )}
-    </div>
-  );
-}
-function CreateCollection({ select }: { select: (x: string) => void }) {
-  const [name, N] = state("");
-  const title = name.trim(),
-    existing = c.settings.collections || [];
-  const duplicate = existing.some(
-    (x: string) => x.toLowerCase() === title.toLowerCase(),
-  );
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!title || duplicate) return;
-        c.pref("collections", [...existing, title]);
-        select(title);
-        close();
-      }}
-    >
-      <h2>Новая подборка</h2>
-      <input
-        aria-label="Название подборки"
-        placeholder="Название"
-        value={name}
-        autoFocus
-        maxLength={64}
-        onChange={(e) => N(e.target.value)}
-      />
-      {duplicate && <p className="danger">Такое название уже есть</p>}
-      <button type="submit" className="primary" disabled={!title || duplicate}>
-        Создать
-      </button>
-    </form>
-  );
-}
 function Collections({ value, select }: any) {
+  useSyncExternalStore(subscribe, snapshot);
+  const counts = c.chat(c.me)?.savedCounts;
+  const count = (name: string) => {
+    if (!counts) return undefined;
+    if (!name) return counts.total;
+    return typeof counts.byName[name] === "number" ? counts.byName[name] : 0;
+  };
   return (
     <>
       <h2>Избранное</h2>
       {["", ...(c.settings.collections || [])].map((x) => (
-        <RowBtn
-          cls={x === value ? "selected" : ""}
-          key={x}
-          icon={Layers}
-          end={c.inRoom(c.me).filter((m) => !x || m.collection === x).length}
-          on={() => {
-            select(x);
-            close();
-          }}
-        >
-          {x || "Все записи"}
-        </RowBtn>
+        <div className="collectionLine" key={x}>
+          <RowBtn
+            cls={x === value ? "selected" : ""}
+            pressed={x === value}
+            icon={Layers}
+            end={count(x)}
+            on={() => {
+              select(x);
+              close();
+            }}
+          >
+            {x || "Все записи"}
+          </RowBtn>
+          {x && c.chat(c.me)?.collectionVersion != null && (
+            <button type="button" className="editCollection"
+              title={"Изменить подборку «" + x + "»"}
+              aria-label={"Изменить подборку «" + x + "»"}
+              onClick={() => sheet(<CollectionEditor name={x} close={close} select={x === value ? select : undefined} />)}
+            ><Pencil size={16} /></button>
+          )}
+        </div>
       ))}
       <RowBtn
         icon={Plus}
         cls="green"
-        on={() => sheet(<CreateCollection select={select} />)}
+        on={() => sheet(<CollectionEditor select={select} close={close} />)}
       >
         Новая подборка
       </RowBtn>
@@ -2817,13 +2961,15 @@ function Collections({ value, select }: any) {
 const cmd = navigator.platform.includes("Mac") ? "⌘" : "Ctrl";
 function Shortcuts() {
   const entries = [
-    ["Поиск чатов и людей", cmd + " K"],
+    ["Поиск чатов, людей и сообщений", cmd + " K"],
     ["Новый чат", cmd + " J"],
     ["Новая группа", cmd + " Shift J"],
     ["Найти в переписке", cmd + " F"],
+    ["Результат старше или новее", cmd + " G / " + cmd + " Shift G"],
     ["Предыдущий и следующий чат", "Alt ↑ / ↓"],
     ["Редактировать последнее сообщение", "↑"],
     ["Ответить на последнее сообщение", cmd + " ↑"],
+    ...(c.forwardAPI ? [["Переслать сообщение", cmd + " Shift F"]] : []),
     ["Новый опрос", cmd + " Alt P"],
     ["Отправить", "Enter"],
     ["Новая строка", "Shift Enter"],
@@ -2972,7 +3118,6 @@ function SettingsList({ page }: { page: string }) {
 function SettingsPage({ page, back }: { page: string; back: () => void }) {
   let p = c.settings,
     [name, N] = state(c.user(c.me).name),
-    [recovery, Recover] = state(""),
     [about, A] = state(false);
   let toggle = (label: string, k: string, def = false) => (
     <Toggle
@@ -2981,28 +3126,15 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
       set={(v: boolean) => c.pref(k, v)}
     />
   );
-  let photo = async (f: File) => {
-    try {
-      let im = await createImageBitmap(f),
-        el = document.createElement("canvas");
-      el.width = el.height = 192;
-      let w = Math.min(im.width, im.height);
-      el.getContext("2d")!.drawImage(
-        im,
-        (im.width - w) / 2,
-        (im.height - w) / 2,
-        w,
-        w,
-        0,
-        0,
-        192,
-        192,
-      );
-      c.pref("avatar", el.toDataURL("image/jpeg", 0.8));
-      im.close();
-    } catch {
-      say("Выберите JPEG или PNG");
-    }
+  const chooser = ref<HTMLInputElement>(null);
+  const removePortrait = () => {
+    const previous = c.user(c.me).avatarVersion || "";
+    confirmAction(
+      "Удалить фото профиля?",
+      "Во всех чатах вместо фотографии появятся ваши инициалы.",
+      "Удалить",
+      () => { void c.setAvatar("", previous).catch(say); },
+    );
   };
   return (
     <div className="detail scroll">
@@ -3012,16 +3144,40 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
       </h2>
       {page === "0" && (
         <>
-          <label className="row">
-            <Avatar uid={c.me} size={72} />
-            Выбрать фото
+          <div className="profilePortrait">
+            {c.user(c.me).avatar ? (
+              <button
+                className="editPortrait"
+                title="Изменить кадр"
+                aria-label="Изменить кадр"
+                onClick={() => sheet(<AvatarCrop file={c.user(c.me).avatar} close={close} />)}
+              >
+                <Avatar uid={c.me} size={80} />
+                <Pencil size={29} />
+              </button>
+            ) : (
+              <div className="editPortrait"><Avatar uid={c.me} size={80} /></div>
+            )}
+            <button className="choosePortrait" onClick={() => chooser.current?.click()}>
+              Выбрать фото
+            </button>
+            {c.avatarAPI > 0 && c.user(c.me).avatar && (
+              <button className="removePortrait" onClick={removePortrait}>
+                <Trash2 size={16} /> Удалить фото
+              </button>
+            )}
             <input
+              ref={chooser}
               type="file"
               accept="image/*"
               hidden
-              onChange={(e) => e.target.files?.[0] && photo(e.target.files[0])}
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (file) sheet(<AvatarCrop file={file} close={close} />);
+              }}
             />
-          </label>
+          </div>
           <h3>Имя</h3>
           <input value={name} onChange={(e) => N(e.target.value)} />
           <p>@{c.user(c.me).nick}</p>
@@ -3041,7 +3197,7 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
             on={() => {
               confirmAction(
                 "Выйти из профиля?",
-                "Черновики и очередь на этом устройстве будут удалены. Перед выходом с последнего устройства сохраните код в разделе «Устройства». Без кода потребуется личная проверка у организатора.",
+                "Черновики и очередь на этом устройстве будут удалены. Незавершённые загрузки отменятся. Перед выходом с последнего устройства сохраните код в разделе «Устройства». Без кода потребуется личная проверка у организатора.",
                 "Выйти",
                 () => c.logout(),
               );
@@ -3053,11 +3209,9 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
       )}
       {page === "1" && (
         <>
-          {toggle("Уведомления во вкладке", "notify", true)}
-          <p>
-            Действуют, пока открыта страница. При возвращении в чат загрузится
-            пропущенная переписка.
-          </p>
+          {toggle("Уведомления профиля", "notify", true)}
+          <p>Настройка синхронизируется на ваших устройствах. В браузере уведомления видны только при открытой странице.</p>
+          <p>Для отдельного чата откройте «О чате → Уведомления». В режиме «Важные» останутся упоминания, ответы вам и комментарии к вашим сообщениям.</p>
         </>
       )}
       {page === "2" && (
@@ -3111,71 +3265,27 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
         </>
       )}
       {page === "5" && (
-        <>
-          <p>
-            Чтобы привязать устройство, на нём выберите «У меня есть профиль» и
-            введите свой ник. Сверьте код.
-          </p>
-          {c.me !== c.owner && (
-            <>
-              <p>
-                Сохраните одноразовый код до выхода с последнего устройства. Новый код заменит старый. Без кода потребуется личная проверка у организатора.
-              </p>
-              <button
-                className="secondary"
-                onClick={async () => {
-                  let d = await c.action("recovery");
-                  if (d) Recover(d.recovery);
-                }}
-              >
-                Получить код восстановления
-              </button>
-              {recovery && (
-                <p>
-                  <code>{recovery}</code>
-                  <button className="link" onClick={() => copy(recovery)}>
-                    Копировать код
-                  </button>
-                </p>
-              )}
-            </>
-          )}
-          {c.devices.map((d) => (
-            <div key={d.id} className="row">
-              <Laptop />
-              <span>
-                {d.label}
-                <small>
-                  {c.user(d.uid).name}
-                  {d.id === c.device ? " · Это устройство" : ""}
-                </small>
-              </span>
-              {!d.host && (
-                <button
-                  className="danger"
-                  onClick={() => {
-                    confirmAction(
-                      "Завершить сессию?",
-                      d.label + " · Для повторного входа потребуется другое устройство, сохранённый код или помощь организатора.",
-                      "Выйти",
-                      () =>
-                        d.id === c.device
-                          ? c.logout()
-                          : c.action("revoke", { id: d.id }),
-                    );
-                  }}
-                >
-                  Выйти
-                </button>
-              )}
-            </div>
-          ))}
-        </>
+        <Devices invite={() => sheet(<Invite device />)} open={(view) => sheet(view)}
+          close={close} confirm={confirmAction} copy={copy} />
       )}
       {page === "6" && (
         <>
           <p>Файлы хранятся на Mac организатора. До 50 МБ на файл.</p>
+          <UploadsList/>
           <p>В очереди · {c.queue.length}</p>
+          {c.memoryOnly && <p>Черновики и очередь хранятся только до закрытия вкладки.</p>}
+          {!!c.queue.length && (
+            <div className="outboxList">
+              {c.queue.map((item) => (
+                <PendingMessage
+                  key={item.cid}
+                  item={item}
+                  overview
+                  open={() => sheet(<PendingDetails cid={item.cid} close={close} copy={copy} />)}
+                />
+              ))}
+            </div>
+          )}
           <button
             className="secondary"
             onClick={() => {
@@ -3184,8 +3294,7 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
                 "Очистятся все черновики на этом устройстве.",
                 "Удалить",
                 () => {
-                  c.drafts = {};
-                  c.cache();
+                  c.clearDrafts();
                   say("Черновики удалены");
                 },
               );
@@ -3221,18 +3330,54 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
       {page === "9" && <Shortcuts />}
       {page === "8" && (
         <div className="center about">
-          <button onClick={() => A(!about)}>
+          <button
+            aria-label={about ? "Показать версию" : "Показать расшифровку ХСН"}
+            onClick={() => A(!about)}
+          >
             <Logo />
           </button>
-          <h2>{about ? "Хрен с ним" : "ХСН · LAN 1.3"}</h2>
+          <h2>
+            {about ? "Хрен с ним" : "ХСН · LAN " + (import.meta.env.VITE_XCN_VERSION || "")}
+          </h2>
+          {import.meta.env.VITE_XCN_BUILD && (
+            <small>Сборка {import.meta.env.VITE_XCN_BUILD} · Веб</small>
+          )}
           <p>Остальное — хрен с ним.</p>
         </div>
       )}
     </div>
   );
 }
+function ConnectionBar() {
+  const next = c.retryAt;
+  const [now, tick] = state(Date.now);
+  effect(() => {
+    if (!next) return;
+    tick(Date.now());
+    const timer = window.setInterval(() => tick(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [next]);
+  const seconds = Math.max(1, Math.ceil((next - now) / 1000));
+  const pending = c.queue.filter((x) => !x.error).length;
+  const connecting = c.status === "Подключаемся…";
+  return (
+    <div className="notice connectionBar">
+      {connecting ? <RefreshCw size={18} /> : <WifiOff size={19} />}
+      <div>
+        <strong role="status">{c.status}</strong>
+        {pending > 0 && <small className={next ? "queueBadge" : ""}>В очереди {pending}</small>}
+        {next > 0 && <small>Повтор через {seconds}&nbsp;с</small>}
+      </div>
+      <button disabled={connecting} onClick={() => c.connect()}>Повторить</button>
+    </div>
+  );
+}
+
 function App() {
+  useLocalDay();
   useSyncExternalStore(subscribe, snapshot);
+  useMediaExitWarning(c.uploads.pending);
+  const shortcutRooms = ref<Room[] | null>(null);
   let [i, I] = state(0),
     [page, P] = state(""),
     [modal, O] = state<ReactNode>(null),
@@ -3241,14 +3386,39 @@ function App() {
     [dark, T] = state(matchMedia("(prefers-color-scheme:dark)").matches);
   const anchor = ref<Element | null>(null);
   const [thread, selectThread] = state(0);
-  const threadState = ref<{seq: number; room: string; restoreAt?: number}>({seq: 0, room: ""});
+  const collectionVersion = c.chat(c.me)?.collectionVersion;
+  const collectionKeys = c.chat(c.me)?.collectionKeys;
+  const selectedCollection = ref<{ name: string; key?: string }>({ name: "" });
+  layout(() => {
+    const names: string[] = c.settings.collections || [];
+    const previous = selectedCollection.current;
+    let active = collection;
+    if (collection && previous.name === collection) {
+      if (previous.key && collectionKeys)
+        active = names.find((name) => collectionKeys[name] === previous.key) || "";
+      else if (!names.includes(collection)) active = "";
+    }
+    selectedCollection.current = names.includes(active)
+      ? { name: active, key: collectionKeys && Object.hasOwn(collectionKeys, active) ? collectionKeys[active] : undefined }
+      : { name: "" };
+    if (active !== collection) C(active);
+  }, [collection, collectionVersion, collectionKeys, c.settings.collections]);
+  layout(() => {
+    c.alerts.viewing(c.room, thread, !c.room && !page && i === 0);
+  }, [c.room, thread, page, i]);
+  effect(() => {
+    if (c.me && location.hash === "#link") {
+      history.replaceState(history.state, "", location.pathname + location.search);
+    }
+  }, [c.me]);
+  const threadState = ref<{seq: number; room: string; restoreAt?: number; target?: JumpTarget; restoreFind?: SearchBookmark}>({seq: 0, room: ""});
   const leaveThread = () => {
     selectThread(0);
     threadState.current = {seq: 0, room: ""};
   };
-  const openThread = (seq: number, restoreAt?: number) => {
+  const openThread = (seq: number, restoreAt?: number, target?: JumpTarget) => {
     if (!c.room || c.room === c.me || !seq) return;
-    threadState.current = {seq, room: c.room, restoreAt};
+    threadState.current = {seq, room: c.room, restoreAt, target};
     selectThread(seq);
     history.pushState({xcn:true, thread:seq, room:c.room}, "", "");
   };
@@ -3301,19 +3471,40 @@ function App() {
     c.show(index === 1 ? c.me : "");
     O(null);
   };
-  go = (id) => {
+  go = (id, target) => {
     leaveThread();
+    if (target) {
+      const seq = target.thread || 0;
+      threadState.current = { seq, room: id, target };
+      if (seq) selectThread(seq);
+    }
     if (!history.state?.xcn)
       history.pushState({ xcn: true, parent: 0 }, "", "");
     I(0);
     P("");
     c.show(id);
   };
+  const messageLinks = useMessageLinks(go, [i,page,c.room,thread].join(":"), !!modal);
   effect(() => {
     const pop = () => {
+      if (location.hash.startsWith("#m/")) return;
+      if (backFromMedia() || backFromJump()) return;
       O(null);
+      if (threadState.current.target?.via === "global") {
+        leaveThread();
+        I(0);
+        P("");
+        c.show("");
+        requestAnimationFrame(() =>
+          document
+            .querySelector<HTMLElement>(".globalHit[aria-current=true]")
+            ?.scrollIntoView({ block: "nearest" }),
+        );
+        return;
+      }
       if (threadState.current.seq && threadState.current.room === c.room) {
         threadState.current.seq = 0;
+        threadState.current.target = undefined;
         selectThread(0);
         return;
       }
@@ -3346,7 +3537,7 @@ function App() {
         !cmd &&
         (e.code === "ArrowDown" || e.code === "ArrowUp")
       ) {
-        const rooms = sorted(c.folders[0]),
+        const rooms = shortcutRooms.current ?? sorted(c.allChatsFolder),
           index = rooms.findIndex((r) => r.id === c.room);
         if (!rooms.length) return;
         e.preventDefault();
@@ -3403,20 +3594,30 @@ function App() {
     );
   }, []);
   // Clear private overlays and view state on sign-out or removal from a room.
+  const knownRoom = ref("");
   effect(() => {
     if (!c.me) {
+      knownRoom.current = "";
       leaveThread();
       I(0);
       P("");
       O(null);
       C("");
-    } else if (c.room && !c.chat(c.room)) {
+    } else if (!c.room || c.chat(c.room)) {
+      knownRoom.current = c.room;
+    } else if (knownRoom.current === c.room) {
+      // A newly created room can be opened before its first sync arrives.
+      // Only a room we have actually seen can have been removed.
+      knownRoom.current = "";
       O(null);
+      leaveThread();
+      c.show("");
     }
   }, [c.me, c.room, c.rooms]);
   let r = c.chat(c.room),
     active = !!r || !!page,
     q = c.tickets[0];
+  const notice = c.alerts.top;
   return (
     <>
       {!c.me ? (
@@ -3426,13 +3627,17 @@ function App() {
           className={active ? "active" : ""}
           style={{ "--width": width + "px" } as React.CSSProperties}
         >
-          {c.status !== "В сети" && (
-            <button className="notice" onClick={() => c.connect()}>
-              {c.status} · Повторить
-            </button>
-          )}
-          {q && (
-            <div className="notice">
+          {c.status !== "В сети" && <ConnectionBar />}
+          {messageLinks.banner}
+          {q?.link ? (
+            <div className="notice linkNotice">
+              Запрос на вход в ваш профиль
+              <button disabled={!c.connected} onClick={() => sheet(<Invite device />)}>
+                Сверить код
+              </button>
+            </div>
+          ) : q && (
+            <div className="notice" key={q.id}>
               {q.device} · {q.name} @{q.nick} · <b>{q.code}</b>
               <button onClick={() => c.action("approve", { id: q.id })}>
                 Принять
@@ -3442,7 +3647,12 @@ function App() {
               </button>
             </div>
           )}
-          <MediaStage />
+          <MediaStage reveal={(item) => {
+            if (!c.chat(item.room) || !c.connected || !c.aroundAPI) return;
+            O(null);
+            go(item.room, { seq: item.seq, thread: item.thread || 0, via: "audio" });
+            if (item.room === c.me) { I(1); C(""); }
+          }} />
           <div className="split">
             <aside>
               <div className="brand">
@@ -3454,13 +3664,14 @@ function App() {
                 />
               </div>
               {i === 0 ? (
-                <ChatList active={c.room} />
+                <ChatList active={c.room} shortcutRooms={shortcutRooms}
+                  browsingResults={threadState.current.target?.via==="global"} />
               ) : (
                 <div className="scroll side">
                   {i === 1 ? (
                     <Collections value={collection} select={C} />
                   ) : i === 2 ? (
-                    <Folders />
+                    <Folders open={(id) => tab(2, id)} count={(folder) => sorted(folder).length}/>
                   ) : (
                     <SettingsList page={page} />
                   )}
@@ -3493,17 +3704,27 @@ function App() {
             </aside>
             {r ? (
               <Dialog
+                covered={!!modal}
                 key={r.id + ":" + thread}
                 r={r}
                 thread={thread}
+                followLink={messageLinks.open}
                 openThread={openThread}
+                arrival={threadState.current.room === r.id ? threadState.current.target : undefined}
+                initialSearch={!thread && threadState.current.room === r.id ? threadState.current.restoreFind : undefined}
+                returnSearch={(bookmark) => {
+                  threadState.current.restoreFind = bookmark;
+                  back();
+                }}
                 restoreAt={threadState.current.room === r.id ? threadState.current.restoreAt : undefined}
                 collection={collection}
                 selectCollection={C}
                 back={back}
               />
             ) : i === 2 && page ? (
-              <FolderEdit key={page} id={page} back={back} />
+              <FolderEdit key={page} id={page} back={back} confirm={confirmAction}
+                avatar={(r) => <Avatar room={r} size={38}/>}
+                colors={(value, set) => <Colors value={value} set={set} neutral/>}/>
             ) : i === 3 && page ? (
               <SettingsPage key={page} page={page} back={back} />
             ) : (
@@ -3547,6 +3768,10 @@ function App() {
         </main>
       )}
       {modal && c.me && <Modal anchor={anchor.current}>{modal}</Modal>}
+      {c.me && !modal && !c.tip && notice && (
+        <MessageAlert key={notice.seq} notice={notice}
+          open={n => go(n.room, c.aroundAPI ? {seq:n.seq,thread:n.thread,via:"pending"} : undefined)} />
+      )}
       {c.tip && (
         <div className="tip" role="status">
           {c.tip}

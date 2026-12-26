@@ -179,9 +179,12 @@ try {
   await menu(desktop, "Изменить");
   assert.equal(await field(desktop).inputValue(), heading);
   await field(desktop).fill(changed);
-  await button(desktop, "Отправить").click();
+  await button(desktop, "Сохранить изменения").click();
   await exact(list(phone), changed).waitFor();
   await state(phone, 1);
+  // WebSocket notifications may reach the other device before the original
+  // HTTP request is acknowledged. Wait for the submitting editor as well.
+  await desktop.locator(".replyPreview").waitFor({state:"hidden"});
   assert.equal(await field(desktop).inputValue(), draft);
   await menu(desktop, "Открыть ветку");
   await desktop.getByPlaceholder("Комментарий", { exact: true }).waitFor();

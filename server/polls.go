@@ -215,36 +215,54 @@ func (s *Server) expirePolls() {
 	if s.pollTimer == nil {
 		return // Shutdown may have stopped a timer that was already firing.
 	}
-	changed, err := s.closeDuePolls()
+	targets, err := s.closeDuePolls()
 	if err != nil {
 		log.Print("Не удалось завершить опросы: ", err)
 		s.pollTimer = time.AfterFunc(time.Minute, s.expirePolls)
 		return
 	}
-	if changed {
-		s.invalidate()
-	}
+	s.notifyChanges(targets)
 	s.schedulePolls()
 }
 
 // Advance the same revision used by ordinary messages, so clients receive
 // the final state through incremental sync even if no one votes again.
-func (s *Server) closeDuePolls() (bool, error) {
+func (s *Server) closeDuePolls() (audience, error) {
 	t, err := s.db.Begin()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer t.Rollback()
-	result, err := t.Exec("UPDATE messages SET body=json_set(body,'$.closed',json('true')), rev=(SELECT rev+1 FROM hub) WHERE "+timedPoll+" AND json_extract(body,'$.expiresAt')<=?", time.Now().UTC().Format(deadlineFormat))
+	due := time.Now().UTC().Format(deadlineFormat)
+	const where = timedPoll + " AND json_extract(body,'$.expiresAt')<=?"
+	// Resolve every affected room using the same deadline and snapshot as
+	// the mutation. Two different polls may expire on the same clock tick.
+	members, err := t.Query("SELECT DISTINCT uid FROM members WHERE room IN (SELECT room FROM messages WHERE "+where+")", due)
 	if err != nil {
-		return false, err
+		return nil, err
+	}
+	defer members.Close()
+	targets := audience{}
+	for members.Next() {
+		var uid string
+		if err = members.Scan(&uid); err != nil {
+			return nil, err
+		}
+		targets[uid] = true
+	}
+	if err = members.Err(); err != nil {
+		return nil, err
+	}
+	result, err := t.Exec("UPDATE messages SET body=json_set(body,'$.closed',json('true')), rev=(SELECT rev+1 FROM hub) WHERE "+where, due)
+	if err != nil {
+		return nil, err
 	}
 	changed, err := result.RowsAffected()
 	if err != nil || changed == 0 {
-		return false, err
+		return audience{}, err
 	}
 	if _, err = t.Exec("UPDATE hub SET rev=rev+1"); err != nil {
-		return false, err
+		return nil, err
 	}
-	return true, t.Commit()
+	return targets, t.Commit()
 }

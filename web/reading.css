@@ -1,0 +1,123 @@
+.readWhole,
+.readRoot {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 1.3;
+  font-weight: 580;
+  margin-top: 5px;
+  min-height: 29px;
+}
+.own .readWhole {
+  color: var(--mineHighlight, var(--accent));
+}
+.withFile.own .readWhole {
+  margin-left: 8px;
+}
+.bubble:has(.readWhole) .rainText {
+  font-size: 13px;
+  font-weight: 550;
+  margin: 3px 0 0 6px;
+}
+.bubble:has(.readWhole) .rainText svg {
+  flex: none;
+  width: 16px;
+}
+.bubble .body mark {
+  color: var(--onAccent);
+  background: var(--accent);
+  border-radius: 3px;
+}
+.own .bubble .body mark {
+  color: var(--canvas);
+  background: var(--text);
+}
+.excerptEllipsis {
+  font-size: var(--size);
+  opacity: 0.8;
+}
+.excerptContent {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.bubble .readWhole {
+  display: inline-flex;
+  vertical-align: middle;
+}
+.bubble:has(.readWhole) > .time {
+  vertical-align: middle;
+  margin-left: 9px;
+}
+@media (pointer: coarse) {
+  .bubble .readWhole {
+    min-height: 40px;
+    margin-top: 0;
+  }
+  .threadRoot .readRoot {
+    min-height: 34px;
+    margin-top: 0;
+  }
+}
+.messageReader .readerContent :is(button.mentionLink, a) {
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  color: var(--accent);
+  background: none;
+  border-radius: 3px;
+  padding: 0;
+  font-size: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.messageReader .readerContent a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.messageReader .readerReply {
+  margin-left: 12px;
+  padding-inline: 14px;
+  border-radius: 18px;
+  background: var(--accent);
+  color: var(--onAccent);
+}
+.messageReader .readerReply:hover:enabled {
+  background: var(--accent);
+  filter: brightness(0.95);
+}
+.messageReader .readerReply:disabled {
+  color: var(--danger);
+  background: var(--surface);
+  opacity: 1;
+}
+.messageReader .readerContent {
+  font-family: var(--chatFont, inherit);
+}
+.messageReader .readerContent mark {
+  border-radius: 3px;
+}
+@media (max-width: 480px) {
+  .messageReader .copyFile span {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    height: 1px;
+    width: 1px;
+  }
+  .messageReader .readerReply {
+    margin-left: 2px;
+    padding-inline: 10px;
+  }
+  .messageReader .readerFooter button {
+    min-width: 34px;
+  }
+}
+@media (hover: hover) {
+  .readWhole:hover,
+  .readRoot:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}

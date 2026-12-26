@@ -32,14 +32,15 @@ try {
     const nick = isMobile ? "testios" : "testmac";
     const a = await new Client().join("Вика", nick);
     const room = "general";
+    const shots = [];
     await a.send("Открой обе фотографии и послушай запись");
     for (let n of [1, 2]) {
-      let file = await a.upload(
+      const file = await owner.upload(
         room,
         "Фото " + n + ".png",
         readFileSync(process.env.SAMPLE),
       );
-      await a.send("", room, { file });
+      shots.push((await owner.send("", room, { file })).seq);
     }
     const file = await a.upload(room, "Голосовое.wav", wav());
     await a.send("", room, { file });
@@ -137,6 +138,25 @@ try {
     await page.locator(".identity").click();
     await page.getByText("Вложения", { exact: true }).click();
     await page.locator(".photoTiles img").first().waitFor();
+    await page.locator(".photoTiles .photo").first().click();
+    await page.locator('.viewerCanvas img[alt="Фото 2.png"]').waitFor();
+    await page.goBack();
+    await viewer.waitFor({ state: "detached" });
+    await page.locator(".photoTiles .photo").first().click();
+    await click(page, "Предыдущее фото");
+    await page.locator('.viewerCanvas img[alt="Фото 1.png"]').waitFor();
+    await owner.api("delete", { room, seq: shots[0] });
+    await viewer.waitFor({ state: "detached" });
+    await page
+      .locator(".photoTiles .photo")
+      .nth(1)
+      .waitFor({ state: "detached" });
+    assert.equal(await page.locator(".photoTiles .photo").count(), 1);
+    console.log(
+      "PASS",
+      nick,
+      "photo gallery back and deletion of a swiped-to photo",
+    );
     await click(page.locator(".roomGallery"), "Аудио");
     await page.locator(".mediaRows .voiceCard").first().waitFor();
     await shot("audio-gallery");
@@ -149,6 +169,7 @@ try {
         " host recovery with no saved code, fullscreen photo navigation/zoom/Esc, audio play/pause/1.5x/seek/real waveform and gallery",
     );
     await browser.close();
+    await owner.api("delete", { room, seq: shots[1] });
   }
 } catch (e) {
   if (page && !page.isClosed())

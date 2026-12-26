@@ -1,0 +1,66 @@
+.collectionLine {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.collectionLine .row {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.collectionLine .row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.collectionLine .editCollection {
+  color: var(--secondary);
+  width: 36px;
+  height: 38px;
+  flex: none;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+}
+.collectionLine .editCollection:hover {
+  color: var(--accent);
+  background: var(--surface);
+}
+.collectionEditor .collectionIcon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 14px;
+  margin-bottom: 12px;
+}
+.collectionIcon.remove {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.collectionEditor .confirmRemoval {
+  --accent: #b82638;
+  --onAccent: #fff;
+}
+.collectionEditor .row {
+  justify-content: center;
+  border: 0;
+  border-radius: 12px;
+  margin-top: 5px;
+}
+.collectionEditor .collectionCancel {
+  color: var(--secondary);
+}
+.collectionEditor p {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+@media (pointer: coarse) {
+  .collectionLine .editCollection {
+    width: 42px;
+    height: 44px;
+  }
+}

@@ -18,7 +18,7 @@ func validateDesign(a D) {
 		amount, _ := m["amount"].(float64)
 		_, flag := m["interact"].(bool)
 		kind, _ := m["kind"].(string)
-		need(ok && len(m) == 4 && flag && slices.Contains([]string{"fireflies", "aurora", "silk", "dust", "none"}, kind) &&
+		need(ok && len(m) == 4 && flag && slices.Contains([]string{"fireflies", "aurora", "silk", "dust", "relief", "wind", "none"}, kind) &&
 			speed >= 1 && speed <= 3 && speed == float64(int(speed)) &&
 			amount >= 1 && amount <= 10 && amount == float64(int(amount)), 400, "Проверьте параметры движения")
 	}

@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -43,15 +42,22 @@ type Config struct {
 type Server struct {
 	Config
 	db                      *sql.DB
+	readers                 *sql.DB
 	net                     *net.IPNet
 	addr, node, owner, base string
 	mu                      sync.Mutex
 	peers                   map[*Peer]bool
 	pending                 map[string]*Ticket
+	claimDeliveries         map[string]*claimDelivery
 	attempts                map[string][]int64
 	pollTimer               *time.Timer
+	avatarVersions          map[string]string
+	savedTotals             map[string]savedCountSnapshot
+	avatarEpoch             int64
+	thumbnails              thumbnailPool
 }
 type Ticket struct {
+	Created                                      time.Time
 	Recovery, Recipient                          string
 	Link, Assisted                               bool
 	Failures                                     int
@@ -188,8 +194,22 @@ func (s *Server) init() string {
 		run(t, "INSERT INTO hub VALUES(?,?,?,1)", uuid(), s.Space, owner)
 	}
 	need(one(t, "PRAGMA user_version").i("user_version") == 1, 409, "Несовместимая версия базы")
+	initThreadReads(t)
+	unfinished := initUploads(t)
+	migrateDeviceNames(t)
+	initRoomPins(t)
+	initMessagePins(t)
+	initSavedCounts(t)
+	initCollections(t)
+	initThemes(t)
+	initLater(t)
+	initGroupProfiles(t)
+	initGroupRosters(t)
+	initForwarding(t)
 	run(t, "CREATE TABLE IF NOT EXISTS recovery(uid TEXT PRIMARY KEY REFERENCES users, digest TEXT NOT NULL)")
 	run(t, "CREATE INDEX IF NOT EXISTS thread_messages ON messages(room,json_extract(body,'$.thread'),seq) WHERE json_extract(body,'$.thread') IS NOT NULL")
+	run(t, "CREATE INDEX IF NOT EXISTS active_threads ON messages(room,seq) WHERE json_extract(body,'$.comments')>0")
+	run(t, "CREATE INDEX IF NOT EXISTS main_messages ON messages(room,seq) WHERE json_extract(body,'$.thread') IS NULL AND json_extract(body,'$.deleted') IS NULL")
 	run(t, "CREATE INDEX IF NOT EXISTS poll_deadlines ON messages(json_extract(body,'$.expiresAt')) WHERE "+timedPoll)
 	run(t, "UPDATE members SET role='member' WHERE role='admin' AND room IN (SELECT id FROM rooms WHERE kind='direct')")
 	h := one(t, "SELECT * FROM hub")
@@ -199,6 +219,12 @@ func (s *Server) init() string {
 	run(t, "DELETE FROM devices WHERE host=1 OR expires<=?", now())
 	key := device(t, s.owner, "Mac · организатор", true)
 	must(t.Commit())
+	s.readers = openDB(path)
+	s.readers.SetMaxOpenConns(2)
+	for _, item := range unfinished {
+		// A failed unlink is still recorded for the next attempt.
+		_ = s.removeUnpublished(item.s("file"), item.i("part") == 1)
+	}
 	// Overdue polls may fire as soon as the timer is created.
 	s.mu.Lock()
 	s.schedulePolls()
@@ -216,6 +242,15 @@ func (s *Server) hosts(r *http.Request) bool {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		if v := recover(); v != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			if current, conflict := v.(editConflict); conflict {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				reply(w, D{"error": "Сообщение уже изменили на другом устройстве", "currentText": string(current)})
+				return
+			}
 			f, ok := v.(Fault)
 			if !ok {
 				f = Fault{500, "Не удалось записать данные. Проверьте свободное место"}
@@ -231,7 +266,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	need(s.net.Contains(net.ParseIP(ip)) && s.hosts(r), 403, "Адрес не разрешён")
 	scheme := "http"
@@ -246,8 +281,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p != "/ws" && !strings.HasPrefix(p, "/api/") {
-		sub, _ := fs.Sub(assets, "site")
-		http.FileServer(http.FS(sub)).ServeHTTP(w, r)
+		serveWebAsset(w, r)
 		return
 	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -274,25 +308,123 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	need(p == "/api/v1", 404, "Проверьте версию клиента")
 	var a D
 	need(json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024)).Decode(&a) == nil, 400, "Ошибка запроса")
+	if a.s("op") == "cancelUpload" {
+		s.cancelUpload(w, r, hash(token), a)
+		return
+	}
+	if a.s("op") == "search" || a.s("op") == "searchAll" || a.s("op") == "around" {
+		reply(w, s.readPage(w, r, hash(token), a))
+		return
+	}
+	reply(w, s.applyCommand(w, r, a, ip, token, native))
+}
+
+// Commit the state change, cookies and invalidations in order, returning
+// a request-owned snapshot. Never hold the space lock while encoding JSON
+// or writing a potentially large history/roster to a slow client.
+func (s *Server) applyCommand(w http.ResponseWriter, r *http.Request, a D, ip, token string, native bool) D {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	receiptID := claimID(a, r)
+	issued := s.claimDelivery(receiptID)
+	if a.s("op") == "cancelJoin" {
+		if issued != nil && s.active(issued.sessionHash) != "" {
+			return D{"issued": true}
+		}
+		// A pending request has its own bearer key. No session cookies or
+		// persistent state are modified, even if another tab signed in.
+		return s.withdraw(a.s("key"))
+	}
 	t, e := s.db.Begin()
 	must(e)
 	defer t.Rollback()
 	var out D
 	var fresh string
+	var actor string
+	var links forwardFiles
+	var targets audience
+	var deadline int64
 	if a.s("op") == "join" || a.s("op") == "claim" {
-		out, fresh = s.join(t, a, ip)
+		// A login form left open in another tab must not replace an active
+		// session that was established while the form was in the background.
+		if token != "" && (issued != nil || r.Header.Get("X-XCN-Device") == "guest") && (issued == nil || issued.sessionHash != hash(token)) {
+			active := one(t, "SELECT id FROM devices WHERE secret=? AND expires>?", hash(token), now())
+			if active.s("id") != "" {
+				if issued != nil {
+					w.Header().Set("X-XCN-Session", "changed")
+					panic(Fault{401, "В другой вкладке сменился профиль"})
+				}
+				checkDevice(w, r, active.s("id"))
+			}
+		}
+		if issued != nil {
+			out, fresh = issued.retry(t, token)
+		} else {
+			if q := s.pending[a.s("key")]; receiptID != "" && q != nil {
+				deadline = q.Exp
+			}
+			out, fresh = s.join(t, a, ip, sessionLabel(r))
+		}
 	} else {
 		d := auth(t, hash(token))
-		out = s.command(t, a, d)
+		checkDevice(w, r, d.s("id"))
+		if a.s("op") == "sync" && len(s.claimDeliveries) > 0 {
+			s.confirmClaim(hash(token))
+		}
+		actor = d.s("uid")
+		if a.s("op") == "delivered" {
+			out, targets = deliveries(t, actor, a)
+		} else if a.s("op") == "forward" || a.s("op") == "forwardPreview" {
+			defer links.rollback()
+			out = s.forward(t, a, d, &links)
+		} else {
+			out = s.command(t, a, d)
+		}
+	}
+	if a.s("op") != "delivered" {
+		targets = changesFor(t, a, out, actor)
+	}
+	if a.s("op") == "claim" && fresh != "" && issued == nil {
+		targets = nil
+	}
+	if a.s("op") == "join" {
+		if q := s.pending[out.s("key")]; q != nil {
+			targets = audience{q.Target: true}
+		}
 	}
 	must(t.Commit())
+	if fresh != "" && receiptID != "" {
+		if issued != nil {
+			issued.sessionHash = hash(fresh)
+		} else {
+			s.rememberClaim(receiptID, fresh, deadline)
+		}
+	}
+	links = nil
+	// A rapid remove/rejoin can collapse into one sync. Never revive the
+	// old room subscription on a tab that hasn't opened it again.
+	if a.s("op") == "leaveGroup" || (a.s("op") == "member" && a.s("role") == "remove") {
+		departed := actor
+		if a.s("op") == "member" {
+			departed = a.s("id")
+		}
+		for peer := range s.peers {
+			if peer.uid == departed && peer.room == a.s("room") {
+				peer.room = ""
+			}
+		}
+	}
+	if a.s("op") == "prefs" && a.s("key") == "avatar" && s.avatarVersions != nil {
+		s.avatarVersions[actor] = out.s("avatarVersion")
+	}
+	if a.s("op") == "prefs" && a.s("key") == "together" {
+		s.refreshUserPresence(actor)
+	}
 	if a.s("op") == "send" && a["expiresAt"] != nil {
 		s.schedulePolls()
 	}
 	if fresh != "" {
-		if r.Header.Get("X-Client") == "mac" && origin == "" {
+		if r.Header.Get("X-Client") == "mac" && r.Header.Get("Origin") == "" {
 			out["token"] = fresh
 		} else {
 			http.SetCookie(w, &http.Cookie{Name: "xcn_" + s.node, Value: fresh, Path: "/", HttpOnly: true, Secure: !s.Pilot, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
@@ -301,14 +433,49 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a.s("op") == "logout" && !native {
 		http.SetCookie(w, &http.Cookie{Name: "xcn_" + s.node, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: !s.Pilot})
 	}
-	if a.s("op") == "revoke" || a.s("op") == "logout" || (a.s("op") == "claim" && fresh != "") {
+	if a.s("op") == "revokeOthers" {
+		// An already approved, unclaimed device must not be able to
+		// undo the user's explicit request to close all other sessions.
+		for key, q := range s.pending {
+			if q.Link && q.Target == actor && q.Recipient == actor && !q.Assisted && q.Recovery == "" {
+				delete(s.pending, key)
+			}
+		}
+	}
+	if a.s("op") == "revokeOthers" || a.s("op") == "revoke" || a.s("op") == "logout" || (a.s("op") == "claim" && fresh != "") {
 		s.closeRevoked()
 	}
-	if a.s("op") != "sync" && a.s("op") != "history" && a.s("op") != "media" && a.s("op") != "thread" && a.s("op") != "search" && (a.s("op") != "claim" || fresh != "") && out["same"] != true {
-		s.invalidate()
-	}
-	reply(w, out)
+	s.notifyChanges(targets)
+	return out
 }
+
+// Cookies are shared between tabs. After authenticating the actual session,
+// reject an operation written for a different tab's device. This optional
+// public ID is never a credential. Older v1 clients can omit it.
+func checkDevice(w http.ResponseWriter, r *http.Request, actual string) {
+	expected := r.Header.Get("X-XCN-Device")
+	if expected == "" && r.Method == http.MethodGet {
+		expected = r.URL.Query().Get("device")
+	}
+	if expected != "" && expected != actual {
+		w.Header().Set("X-XCN-Session", "changed")
+		panic(Fault{401, "В другой вкладке сменился профиль"})
+	}
+}
+
+func (s *Server) requestUser(w http.ResponseWriter, r *http.Request, key string) string {
+	uid, _ := s.requestSession(w, r, key)
+	return uid
+}
+func (s *Server) requestSession(w http.ResponseWriter, r *http.Request, key string) (string, string) {
+	var uid, deviceID string
+	err := s.db.QueryRow("SELECT uid,id FROM devices WHERE secret=? AND expires>?", key, now()).Scan(&uid, &deviceID)
+	need(err != sql.ErrNoRows, 401, "Войдите снова")
+	must(err)
+	checkDevice(w, r, deviceID)
+	return uid, deviceID
+}
+
 func auth(t *sql.Tx, k string) D {
 	d := one(t, "SELECT id,uid,host FROM devices WHERE secret=? AND expires>?", k, now())
 	need(d.s("uid") != "", 401, "Сессия истекла или отозвана")
@@ -319,10 +486,11 @@ func checkRecovery(t *sql.Tx, u, digest string) {
 	need(one(t, "SELECT id FROM devices WHERE uid=? AND expires>? LIMIT 1", u, now()).s("id") == "", 409, "Подтвердите привязку на действующем устройстве без кода восстановления")
 }
 
-func (s *Server) join(t *sql.Tx, a D, ip string) (D, string) {
-	for k, q := range s.pending {
-		if q.Exp < now() {
-			delete(s.pending, k)
+func (s *Server) join(t *sql.Tx, a D, ip, label string) (D, string) {
+	stamp := now()
+	for key, q := range s.pending {
+		if q.Exp <= stamp {
+			s.withdraw(key)
 		}
 	}
 	if a.s("op") == "claim" {
@@ -330,7 +498,7 @@ func (s *Server) join(t *sql.Tx, a D, ip string) (D, string) {
 		q := s.pending[key]
 		need(q != nil, 410, "Заявка истекла. Повторите вход")
 		if q.Status == "" {
-			return D{"waiting": true}, ""
+			return D{"waiting": true, "expiresIn": q.Exp - stamp}, ""
 		}
 		delete(s.pending, key)
 		need(q.Status == "yes", 403, "Заявка отклонена")
@@ -364,10 +532,6 @@ func (s *Server) join(t *sql.Tx, a D, ip string) (D, string) {
 	assisted := a.b("assisted")
 	need(!assisted || (a.b("link") && a.s("recovery") == ""), 400, "Выберите один способ входа")
 	name := a.s("name")
-	label := "Браузер"
-	if a.b("mac") {
-		label = "Mac"
-	}
 	u := one(t, "SELECT * FROM users WHERE nick=?", nick)
 	target := s.owner
 	recovery := ""
@@ -394,16 +558,15 @@ func (s *Server) join(t *sql.Tx, a D, ip string) (D, string) {
 	}
 	k := id(32)
 	code := strings.ToUpper(id(3))
-	s.pending[k] = &Ticket{Assisted: assisted, Recipient: u.s("id"), Recovery: recovery, Link: a.b("link"), ID: uuid(), Name: name, Nick: nick, Code: code, Device: label, Target: target, Exp: now() + 180}
+	s.pending[k] = &Ticket{Created: time.Now(), Assisted: assisted, Recipient: u.s("id"), Recovery: recovery, Link: a.b("link"), ID: uuid(), Name: name, Nick: nick, Code: code, Device: label, Target: target, Exp: now() + 180}
 	time.AfterFunc(181*time.Second, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if q := s.pending[k]; q != nil && q.Exp <= now() {
-			delete(s.pending, k)
-			s.invalidate()
+			s.withdraw(k)
 		}
 	})
-	return D{"key": k, "code": code, "assisted": assisted}, ""
+	return D{"key": k, "code": code, "assisted": assisted, "canCancel": true, "expiresIn": 180}, ""
 }
 func main() {
 	defer func() {
@@ -476,16 +639,25 @@ func main() {
 	need(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil, 409, "Пространство уже запущено")
 	key := s.init()
 	defer s.db.Close()
+	defer s.readers.Close()
 	defer s.stopPollTimer()
 	srv := &http.Server{Handler: s, WriteTimeout: 3 * time.Minute, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 3 * time.Minute, IdleTimeout: 65 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	if !s.Pilot {
-		l = tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	}
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
 	go func() { in.ReadByte(); ch <- os.Interrupt }()
 	go func() {
-		if err := srv.Serve(l); err != nil && err != http.ErrServerClosed {
+		var err error
+		if s.Pilot {
+			err = srv.Serve(l)
+		} else {
+			// Let net/http negotiate HTTP/2 for concurrent requests and keep
+			// HTTP/1.1 available for clients using WebSocket upgrades.
+			err = srv.ServeTLS(l, "", "")
+		}
+		if err != nil && err != http.ErrServerClosed {
 			ch <- os.Interrupt
 		}
 	}()

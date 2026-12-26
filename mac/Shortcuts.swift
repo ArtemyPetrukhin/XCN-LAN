@@ -19,7 +19,10 @@ struct ChatKey {
 let shortcuts = [
   ChatKey(45, "Новая группа", "n", [.command, .shift]),
   ChatKey(3, "Найти в чате", "f"),
+  ChatKey(5, "Результат старше", "g"),
+  ChatKey(5, "Результат новее", "g", [.command, .shift]),
   ChatKey(15, "Ответить", "r"),
+  ChatKey(3, "Переслать сообщение", "f", [.command, .shift]),
   ChatKey(14, "Изменить сообщение", "e"),
   ChatKey(32, "Прикрепить файл…", "u"),
   ChatKey(35, "Новый опрос", "p", [.command, .shift]),
@@ -29,7 +32,12 @@ let shortcuts = [
 ]
 extension Dictionary where Key == String, Value == Any {
   var editable: Bool {
-    self["design"] == nil && s("sticker").isEmpty && !s("text").isEmpty && self["options"] == nil && !b("deleted") && !b("frozen")
+    self["design"] == nil && s("sticker").isEmpty && (!s("text").isEmpty || !s("file").isEmpty)
+      && self["options"] == nil && !b("deleted") && !b("frozen")
+  }
+  var editLabel: String {
+    if !s("file").isEmpty { return s("text").isEmpty ? "Добавить подпись" : "Изменить подпись" }
+    return self["tasks"] == nil ? "Изменить" : "Изменить название"
   }
 }
 extension App {
@@ -40,10 +48,14 @@ extension App {
   func handle(_ code: UInt16, _ mods: NSEvent.ModifierFlags) -> Bool {
     guard m.page == "chat" else { return false }
     if code == 53 {
-      if m.menuSeq != 0 {
+      if m.recording != nil {
+        m.cancelVoice()
+      } else if m.menuSeq != 0 {
         m.menuSeq = 0
       } else if !m.modal.isEmpty {
         m.modal = ""
+      } else if m.jump != nil {
+        m.backFromMessage()
       } else if m.searchThread {
         m.searchThread = false
         m.composerFocus += 1
@@ -53,7 +65,7 @@ extension App {
         window.makeFirstResponder(nil)
         m.composerFocus += 1
       } else if m.edit.seq > 0 || m.reply.seq > 0 {
-        m.cancelAction()
+        if !m.editingBusy { m.cancelAction() }
       } else if m.inDiscussion {
         m.closeDiscussion()
       } else if m.tab != 0 {
@@ -100,6 +112,14 @@ extension App {
       case 1:
         m.navigate(1)
         return true
+      case 3 where !m.room.isEmpty && m.state.i("forwardAPI") > 0 && m.recording == nil:
+        let hover = m.menuSeq != 0 ? m.menuSeq : m.hoveredSeq
+        let match = m.jump?.highlight ?? (m.searchThread ? m.conversationSearch?.selected : nil) ?? 0
+        let seq = hover > 0 ? hover : match
+        let shown = m.forwardOptions.filter { !$0.b("deleted") }
+        let item = seq > 0 ? shown.first { $0.seq == seq } : shown.max { $0.seq < $1.seq }
+        if let item { m.beginForward([item]) }
+        return true
       case 35 where !m.room.isEmpty && !m.readOnly:
         m.modal = "poll"
         return true
@@ -108,6 +128,11 @@ extension App {
         return true
       default: break
       }
+    }
+    if mods.isEmpty, (code == 126 || code == 125), m.tab == 0, m.finding,
+      let global = m.globalSearch, !global.hits.isEmpty {
+      global.step(code == 126 ? -1 : 1, in: m)
+      return true
     }
     if mods == .option && (code == 126 || code == 125) && m.tab == 0 {
       let list = m.visible
@@ -118,13 +143,19 @@ extension App {
     }
     guard !m.room.isEmpty else { return false }
     if mods == .command && code == 3 {
-      if m.inDiscussion { m.closeDiscussion() }
+      m.stopJump()
+      if m.searchThread { m.conversationSearch?.focus += 1 }
       m.searchThread = true
+      return true
+    }
+    if code == 5, m.jump == nil, mods == .command || mods == [.command, .shift],
+      let find = m.conversationSearch, find.request != nil {
+      find.step(mods.contains(.shift) ? -1 : 1, in: m)
       return true
     }
     guard !m.readOnly else { return false }
     if mods == .command && code == 32 {
-      if let url = pick() { m.upload(url) }
+      m.pickAttachments()
       return true
     }
     let up =

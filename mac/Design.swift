@@ -11,8 +11,8 @@ struct MotionFX: Equatable {
   var speed = 2
   var amount = 6
   var interact = true
-  static let kinds = ["none", "fireflies", "aurora", "silk", "dust"]
-  static let labels = ["Нет", "Светлячки", "Сияние", "Шёлк", "Пыль"]
+  static let kinds = ["none", "fireflies", "aurora", "silk", "dust", "relief", "wind"]
+  static let labels = ["Нет", "Светлячки", "Сияние", "Шёлк", "Пыль", "Рельеф", "Ветер"]
   var title: String { Self.labels[Self.kinds.firstIndex(of: kind) ?? 0] }
   var fields: Obj { ["kind": kind, "speed": speed, "amount": amount, "interact": interact] }
 }
@@ -55,6 +55,7 @@ struct ChatDesign: Equatable {
   var radius: CGFloat { CGFloat(corners) }
   var solid: Bool { bubbles == "solid" }
   var illustrated: Bool { illustrations.contains(background) }
+  var readingSurface: Bool { illustrated || motionFX.kind != "none" }
   var showIncoming: Bool {
     background != "default" || pattern != "none" || shape != "round" || motionFX.kind != "none"
   }
@@ -95,6 +96,18 @@ struct ChatDesign: Equatable {
       .init(
         background: "grove", bubbles: "tint", density: "tight", corners: 21, ink: "#1ed760",
         motionFX: MotionFX(kind: "fireflies"))
+    ),
+    (
+      "Атлас",
+      .init(
+        background: "ocean", bubbles: "tint", corners: 15, ink: "#83b9a5", shape: "outline",
+        motionFX: MotionFX(kind: "relief", speed: 1, amount: 7))
+    ),
+    (
+      "Бриз",
+      .init(
+        background: "graphite", bubbles: "solid", corners: 19, ink: "#51b4ff", font: "round",
+        motionFX: MotionFX(kind: "wind", amount: 7))
     ),
     (
       "Мята",
@@ -183,6 +196,7 @@ struct ChatBackdrop: View {
   let design: ChatDesign
   var scale: CGFloat = 1
   var swatch = false
+  var photo: ChatPhoto? = nil
 
   private var veil: Color {
     if swatch { return .black.opacity(0.06) }
@@ -199,7 +213,9 @@ struct ChatBackdrop: View {
 
   var body: some View {
     backdrop(design.background).overlay {
-      if design.illustrated, let image = NSImage(named: "wall-\(design.background).jpg") {
+      if let photo {
+        PrivatePhotoLayer(photo: photo)
+      } else if design.illustrated, let image = NSImage(named: "wall-\(design.background).jpg") {
         GeometryReader { proxy in
           Image(nsImage: image).resizable().interpolation(.high).scaledToFill()
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -276,6 +292,11 @@ struct ThemeSwatch: View {
   var body: some View {
     ChatBackdrop(design: design, scale: 0.46, swatch: true)
       .frame(height: 65)
+      .overlay {
+        if design.motionFX.kind == "relief" || design.motionFX.kind == "wind" {
+          MotionSample(kind: design.motionFX.kind).clipped()
+        }
+      }
       .overlay(alignment: design.illustrated ? .bottomTrailing : .center) {
         VStack(spacing: 3) {
           sample(false).frame(maxWidth: .infinity, alignment: .leading)
@@ -343,6 +364,7 @@ struct DesignPreview: View {
   let design: ChatDesign
   var size: CGFloat = 14
   var miniature = false
+  var photo: ChatPhoto? = nil
   var body: some View {
     conversation(large: false)
       .overlay(alignment: .topTrailing) {
@@ -385,14 +407,14 @@ struct DesignPreview: View {
       .modifier(
         ChatMotion(fx: design.motionFX, enabled: large || (!miniature && !expanded), preview: true)
       )
-      .background(ChatBackdrop(design: design, scale: miniature && !large ? 0.7 : 1))
+      .background(ChatBackdrop(design: design, scale: miniature && !large ? 0.7 : 1, photo: photo))
       .clipShape(RoundedRectangle(cornerRadius: 15))
       .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Color.divider))
       .accessibilityElement(children: .ignore).accessibilityLabel("Предпросмотр оформления")
   }
   private func message(_ mine: Bool, _ value: String, _ time: String) -> some View {
     let solid = mine && design.solid
-    let bubble = mine || design.showIncoming
+    let bubble = mine || design.showIncoming || photo != nil
     return HStack(alignment: .lastTextBaseline, spacing: 7) {
       Text(value).font(design.type(size))
         .foregroundStyle(solid ? Color.onAccent : .text)

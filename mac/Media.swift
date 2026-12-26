@@ -2,16 +2,18 @@ import AVFoundation
 import Combine
 import SwiftUI
 
-// Do not leave an invisible player or photo open after switching conversations
-// or synchronizing a deletion from another device.
+// Photos belong to the current room. The playback bar stays available
+// across rooms, but neither viewer survives deletion or lost membership.
 extension Model {
-  func watchMedia(_ item: Obj, close: @escaping () -> Void) -> AnyCancellable {
+  func watchMedia(_ item: Obj, acrossRooms: Bool = false, close: @escaping () -> Void) -> AnyCancellable {
     let seq = item.seq
     let left = $room.removeDuplicates().dropFirst().map { _ in () }
-    let removed = $messages.filter { list in
-      list.contains { $0.seq == seq && $0.b("deleted") }
+    let removed = $book.filter { $0.message(seq)?.b("deleted") == true }.map { _ in () }
+    let access = $state.filter { state in
+      !state.list("rooms").contains { $0.id == item.s("room") }
     }.map { _ in () }
-    return left.merge(with: removed).first().sink { _ in close() }
+    if acrossRooms { return removed.merge(with: access).first().sink { _ in close() } }
+    return left.merge(with: removed, access).first().sink { _ in close() }
   }
 }
 
@@ -19,7 +21,7 @@ private func mediaBytes(_ item: Obj) -> String {
   ByteCountFormatter.string(fromByteCount: Int64(item.i("size")), countStyle: .file)
 }
 
-private func mediaTime(_ seconds: Double) -> String {
+func mediaTime(_ seconds: Double) -> String {
   let value = max(0, Int(seconds))
   if value >= 3600 {
     return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
@@ -76,6 +78,8 @@ private func readPeaks(_ data: Data, suffix: String) -> [CGFloat] {
   private var analysisTask: Task<[CGFloat], Never>?
   private var pending: Double = 0
   private var ended = false
+  private var source: Obj?
+  var dockItem: Obj? { ended ? nil : source }
 
   var duration: Double { player?.duration ?? 0 }
   var elapsed: Double { ended ? duration : player?.currentTime ?? 0 }
@@ -88,6 +92,7 @@ private func readPeaks(_ data: Data, suffix: String) -> [CGFloat] {
     progressTask?.cancel()
     player?.stop()
     player = nil
+    source = nil
     ended = false
     pending = 0
     active = ""
@@ -115,6 +120,11 @@ private func readPeaks(_ data: Data, suffix: String) -> [CGFloat] {
     } else {
       load(item, model: model, at: 0)
     }
+  }
+
+  func skip(_ seconds: Double, item: Obj, model: Model) {
+    guard active == item.s("file"), duration > 0 else { return }
+    seek((elapsed + seconds) / duration, item: item, model: model)
   }
 
   func seek(_ fraction: Double, item: Obj, model: Model) {
@@ -166,8 +176,9 @@ private func readPeaks(_ data: Data, suffix: String) -> [CGFloat] {
   private func load(_ item: Obj, model: Model, at ratio: Double) {
     stop()
     let id = item.s("file")
+    source = item
     active = id
-    watch = model.watchMedia(item) { [weak self] in self?.stop() }
+    watch = model.watchMedia(item, acrossRooms: true) { [weak self] in self?.stop() }
     pending = ratio
     loading = true
     loadTask = Task {
@@ -342,11 +353,29 @@ struct FileCard: View {
       MediaAudioCard(item: item)
     } else if item.s("mime").hasPrefix("image/") {
       MediaPreview(item: item)
+    } else if PlainDocument.readable(item) {
+      HStack(spacing: 6) {
+        Button {
+          DocumentSession.open(item, model: m)
+        } label: {
+          HStack(spacing: 10) {
+            Image(systemName: "doc.text").font(.system(size: 22)).foregroundStyle(m.accent)
+            VStack(alignment: .leading, spacing: 3) {
+              Text(verbatim: item.s("filename")).font(.system(size: 14, weight: .medium))
+                .lineLimit(2).truncationMode(.middle)
+              Text("Читать · " + mediaBytes(item)).font(.caption).foregroundStyle(Color.muted)
+            }
+          }.contentShape(Rectangle())
+        }.accessibilityLabel("Читать · " + item.s("filename"))
+        Icon("arrow.down.circle", "Скачать оригинал") { m.download(item) }
+      }
     } else {
       Button {
         m.download(item)
       } label: {
-        Label(item.s("filename") + " · " + mediaBytes(item), systemImage: "arrow.down.circle")
+        let tooLarge = PlainDocument.supportedName(item) && item.i("size") > PlainDocument.limit
+        Label(item.s("filename") + " · " + mediaBytes(item) + (tooLarge ? " · Просмотр до 2 МБ" : ""),
+          systemImage: "arrow.down.circle")
           .font(.system(size: 14)).lineLimit(2)
       }.help("Сохранить оригинал")
     }

@@ -31,7 +31,14 @@ export async function run(c) {
     stdio: ["pipe", "pipe", "inherit"],
   });
   children.add(child);
-  child.on("exit", () => children.delete(child));
+  child.on("exit", (code) => {
+    children.delete(child);
+    // A race on shutdown may occur after the last HTTP assertion.
+    if (process.env.XCN_RACE === "1" && code === 66) {
+      console.error("FAIL Go race detector");
+      process.exitCode = 1;
+    }
+  });
   child.stdin.write(JSON.stringify(c) + "\n");
   const [d] = await once(child.stdout, "data");
   return { child, ...JSON.parse(d.toString()) };

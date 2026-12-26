@@ -1,0 +1,65 @@
+.dialog a.messageReference {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 0;
+  text-align: left;
+  color: inherit;
+  text-decoration: none;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.messageReference svg:first-child {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+article:not(.own) .messageReference svg:first-child {
+  color: var(--accent);
+}
+.messageReference svg {
+  flex: none;
+}
+.messageReference span {
+  display: grid;
+  gap: 3px;
+}
+.messageReference strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.messageReference small {
+  font-size: 12px;
+  opacity: 0.8;
+  line-height: 1.2;
+}
+.messageReference:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.notice.messageLinkNotice {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.3;
+  text-align: left;
+  font-size: 13px;
+  padding: 5px 10px;
+  z-index: 6;
+}
+.messageLinkNotice button {
+  min-height: 34px;
+  flex: none;
+}
+.notice.messageLinkNotice .dismissLink {
+  width: 34px;
+  display: grid;
+  place-items: center;
+  color: var(--secondary);
+  padding: 0;
+}

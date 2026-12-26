@@ -7,11 +7,11 @@ struct PersonRow: View {
   var body: some View {
     HStack(spacing: 10) {
       Avatar(uid: user.id, size: 38).overlay(alignment: .bottomTrailing) {
-        if user.b("online") { OnlineDot() }
+        if m.isOnline(user) { OnlineDot() }
       }
       VStack(alignment: .leading, spacing: 3) {
         Text(user.s("name")).font(.system(size: 14, weight: .semibold))
-        Text("@" + user.s("nick") + (showStatus && user.b("online") ? " · в сети" : ""))
+        Text("@" + user.s("nick") + (showStatus && m.isOnline(user) ? " · в сети" : ""))
           .font(.system(size: 12)).foregroundStyle(Color.muted)
       }.lineLimit(1)
       Spacer(minLength: 0)
@@ -151,6 +151,31 @@ struct ChatDetails: View {
     let members = membership
     let files = m.history(m.room).filter { !$0.s("file").isEmpty }.reversed()
     VStack(spacing: 10) {
+      if group && (m.canEditGroup(m.current) || !m.current.s("about").isEmpty || !m.current.s("tone").isEmpty) {
+        HStack(spacing: 12) {
+          GroupAvatar(room: m.current, size: 48)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(m.current.s("title")).font(.system(size: 15, weight: .semibold))
+              .lineLimit(2).fixedSize(horizontal:false, vertical:true)
+            let about = m.current.s("about")
+            Text(about.isEmpty ? "Без описания" : about)
+              .font(.system(size:13)).foregroundStyle(Color.muted)
+              .fixedSize(horizontal:false, vertical:true)
+          }
+          Spacer()
+          if m.canEditGroup(m.current) {
+            Icon("pencil", "Изменить группу") { m.modal = "groupProfile" }.foregroundStyle(m.accent)
+          }
+        }
+      }
+      if m.state.i("alertAPI") >= 1 {
+        HStack(spacing: 7) {
+          RoomAlertMenu(room: m.current).menuStyle(.borderlessButton)
+            .font(.system(size: 14, weight: .medium))
+          Spacer(minLength: 0)
+          RoomPinActions(room: m.current, compact: true)
+        }.padding(8).background(Color.surface, in: RoundedRectangle(cornerRadius: 12))
+      }
       if group {
         ChoiceStrip(
           items: admin && m.room != "general"
@@ -172,10 +197,15 @@ struct ChatDetails: View {
               Text("В загруженных сообщениях нет файлов").foregroundStyle(Color.muted).padding()
             }
             ForEach(Array(files), id: \.seq) { file in
-              Button {
-                m.download(file)
-              } label: {
-                Label(file.s("filename"), systemImage: "arrow.down.circle").line()
+              if PlainDocument.readable(file) {
+                FileCard(item: file).padding(.vertical, 8)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              } else {
+                Button {
+                  m.download(file)
+                } label: {
+                  Label(file.s("filename"), systemImage: "arrow.down.circle").line()
+                }
               }
             }
           } else {
@@ -226,11 +256,18 @@ struct ChatDetails: View {
         }
       }.frame(maxHeight: 340)
       if group {
-        Button("Пригласить в пространство") { m.modal = "invite" }.foregroundStyle(m.accent)
+        HStack {
+          Button("Пригласить в пространство") { m.modal = "invite" }.foregroundStyle(m.accent)
+          if m.canLeaveGroup(m.current) {
+            Spacer()
+            Button("Выйти из группы", role: .destructive) { m.modal = "leaveGroup" }
+              .foregroundStyle(Color.danger)
+          }
+        }.frame(minHeight: 28)
       }
     }
   }
   func setRole(_ user: Obj, _ role: String) {
-    m.action("member", ["room": m.room, "role": role, "id": user.id])
+    m.action("member", ["room": m.room, "role": role, "id": user.id, "previous": membership[user.id] ?? ""])
   }
 }

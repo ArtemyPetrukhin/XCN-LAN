@@ -17,6 +17,10 @@ import {
   Paintbrush,
 } from "lucide-react";
 import { client as c, say, type Row, type Msg } from "./client";
+import { PhotoSettings, hideRoomWall, useRoomWall, wallProps, WallPicture } from "./PersonalWallpaper";
+import type { PersonalWall } from "./RoomWall";
+import { ThemeLibrary } from "./ThemeLibrary";
+import { FieldPoster } from "./FieldPoster";
 import { LiveWallpaper, type MotionFX } from "./LiveWallpaper";
 export const palette = [
   "#1ed760",
@@ -51,6 +55,8 @@ const motionNames = {
   aurora: "Сияние",
   silk: "Шёлк",
   dust: "Пыль",
+  relief: "Рельеф",
+  wind: "Ветер",
 } satisfies Record<MotionFX["kind"], string>;
 const defaultMotion: MotionFX = {
   kind: "none",
@@ -71,7 +77,7 @@ export const baseStyle = {
   shape: "round",
   font: "system",
 };
-type Design = typeof baseStyle;
+export type Design = typeof baseStyle;
 const illustrations = {
   sumi: "Тушь",
   chrome: "Ртуть",
@@ -144,6 +150,24 @@ const presets: Record<string, Design> = {
     bubbles: "tint",
     corners: 21,
     density: "tight",
+  },
+  Атлас: {
+    ...baseStyle,
+    motionFX: { ...defaultMotion, kind: "relief", amount: 7, speed: 1 },
+    background: "ocean",
+    ink: "#83b9a5",
+    bubbles: "tint",
+    shape: "outline",
+    corners: 15,
+  },
+  Бриз: {
+    ...baseStyle,
+    motionFX: { ...defaultMotion, kind: "wind", amount: 7 },
+    background: "graphite",
+    ink: "#51b4ff",
+    bubbles: "solid",
+    corners: 19,
+    font: "round",
   },
   Мята: {
     motionFX: defaultMotion,
@@ -270,15 +294,18 @@ export function stylePrefs(id = ""): Row {
 }
 export function updateStyle(id: string, change: Row) {
   const global = stylePrefs();
-  if (!id) return c.pref("chatStyle", { ...global, ...change });
+  const edit = { scope: id, values: change };
+  if (id && change.background) hideRoomWall(id);
+  if (!id) return c.pref("chatStyle", { ...global, ...change }, edit);
   const rooms = { ...global.rooms, [id]: { ...global.rooms?.[id], ...change } };
-  c.pref("chatStyle", { ...global, rooms });
+  c.pref("chatStyle", { ...global, rooms }, edit);
 }
 function resetRoom(id: string) {
+  hideRoomWall(id);
   const global = stylePrefs(),
     rooms = { ...global.rooms };
   delete rooms[id];
-  c.pref("chatStyle", { ...global, rooms });
+  c.pref("chatStyle", { ...global, rooms }, { scope: id, replace: true, values: {} });
 }
 function limit(n: unknown, min: number, max: number, fallback: number) {
   return typeof n === "number" && Number.isInteger(n) && n >= min && n <= max
@@ -318,12 +345,13 @@ export function designOf(source: Row): Design {
     font: choice(source.font, fonts, "system"),
   };
 }
-export function designProps(d: Design) {
+export function designProps(d: Design, preview = false) {
   const ink = palette.indexOf(d.ink),
     wall = wallpaper(d.background);
   return {
     "data-background": d.background,
     "data-wallpaper": wall,
+    "data-reading-surface": wall || d.motionFX.kind !== "none" ? "" : undefined,
     "data-motion-fx": d.motionFX.kind,
     "data-density": d.density,
     "data-pattern": d.pattern,
@@ -333,7 +361,7 @@ export function designProps(d: Design) {
     "data-ink": d.ink,
     "data-time": String(d.time),
     style: {
-      "--wallImage": wall ? "url(/wall-" + wall + ".jpg)" : undefined,
+      "--wallImage": wall ? "url(/" + (preview ? "preview-" : "") + "wall-" + wall + ".jpg)" : undefined,
       "--inkDark": d.ink,
       "--inkLight": lightPalette[ink],
       "--corners": d.corners + "px",
@@ -432,16 +460,20 @@ export function Texture({
 function Preview({
   design: d,
   compact = false,
+  photo,
 }: {
   design: Design;
+  photo?: PersonalWall;
   compact?: boolean;
 }) {
   return (
     <div
       className={"designPreview" + (compact ? " miniature" : "")}
-      {...designProps(d)}
+      {...designProps(d, compact)}
+      {...wallProps(photo)}
       aria-label="Предпросмотр оформления"
     >
+      <WallPicture photo={photo} />
       <Texture kind={d.pattern} strength={d.intensity} />
       {!compact && <LiveWallpaper fx={d.motionFX} />}
       <div className="sampleIncoming">
@@ -559,6 +591,12 @@ function Range({
   );
 }
 
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function watchReduction(notify: () => void) {
+  reducedMotion.addEventListener("change", notify);
+  return () => reducedMotion.removeEventListener("change", notify);
+}
+
 function MotionControls({
   fx,
   change,
@@ -566,19 +604,25 @@ function MotionControls({
   fx: MotionFX;
   change: (next: MotionFX) => void;
 }) {
+  const reduced = useSyncExternalStore(watchReduction, () => reducedMotion.matches);
   return (
     <div className="designGroup motionControls">
-      <div className="sectionLabel">Движение</div>
+      <div className="motionTitle">
+        <div className="sectionLabel">Движение</div>
+        <button aria-pressed={fx.kind === "none"} onClick={() => change(defaultMotion)}>
+          {fx.kind === "none" && <Check size={14} aria-hidden />}
+          Без движения
+        </button>
+      </div>
       <div className="motionChoices" role="group" aria-label="Движение">
-        {(Object.keys(motionNames) as MotionFX["kind"][]).map((kind) => (
+        {(Object.keys(motionNames) as MotionFX["kind"][]).filter((kind) => kind !== "none").map((kind) => (
           <button
             key={kind}
             aria-pressed={fx.kind === kind}
-            onClick={() =>
-              change(kind === "none" ? defaultMotion : { ...fx, kind })
-            }
+            onClick={() => change({ ...fx, kind })}
           >
             <span data-effect={kind} aria-hidden="true">
+              {(kind === "relief" || kind === "wind") && <FieldPoster kind={kind} />}
               {fx.kind === kind && <Check size={15} />}
             </span>
             {motionNames[kind]}
@@ -607,7 +651,11 @@ function MotionControls({
             onChange={(amount) => change({ ...fx, amount })}
           />
           <label className="row">
-            <span>Отклик на курсор</span>
+            <span>
+              {matchMedia("(pointer: coarse)").matches
+                ? "Отклик на касание"
+                : "Отклик на курсор"}
+            </span>
             <input
               type="checkbox"
               role="switch"
@@ -615,11 +663,13 @@ function MotionControls({
               onChange={(e) => change({ ...fx, interact: e.target.checked })}
             />
           </label>
-          {c.settings.motion === false && (
+          {reduced ? (
+            <p>В настройках устройства включено уменьшение движения.</p>
+          ) : c.settings.motion === false ? (
             <p>
               Для живых фонов включите «Анимации» в общих настройках оформления.
             </p>
-          )}
+          ) : null}
         </>
       )}
     </div>
@@ -644,6 +694,7 @@ export function Designer({
 }) {
   const p = stylePrefs(id),
     d = designOf(p);
+  const photo = useRoomWall(id);
   const set = (change: Row) => updateStyle(id, change);
   const options = (
     key: keyof Design,
@@ -675,18 +726,36 @@ export function Designer({
   const sideBySide = !!id && wide;
   const themes = (
     <>
+      <ThemeLibrary
+        current={d}
+        normalize={designOf}
+        matches={matchesPreset}
+        apply={set}
+        poster={(theme) => (
+          <div className="presetArt" {...designProps(theme, true)}>
+            <Texture kind={theme.pattern} strength={32} />
+            <i />
+            <b />
+          </div>
+        )}
+      />
       <div className="sectionLabel">Готовые темы</div>
       <div className="designPresets">
-        {Object.entries(presets).map(([name, theme]) => (
+        {Object.entries(presets).map(([name, theme]) => {
+          const kind = theme.motionFX.kind;
+          const drawn = kind === "relief" || kind === "wind";
+          const art = drawn || !!wallpaper(theme.background);
+          return (
           <button
             key={name}
-            className={wallpaper(theme.background) ? "artPreset" : undefined}
-            aria-pressed={matchesPreset(d, theme)}
+            className={drawn ? "artPreset fieldPreset" : art ? "artPreset" : undefined}
+            aria-pressed={!photo?.options.visible && matchesPreset(d, theme)}
             onClick={() => set(theme)}
           >
-            <div className="presetArt" {...designProps(theme)}>
+            <div className="presetArt" {...designProps(theme, true)}>
               <Texture kind={theme.pattern} strength={32} />
-              {wallpaper(theme.background) ? (
+              {drawn && <FieldPoster kind={kind} />}
+              {art ? (
                 <span>{name}</span>
               ) : (
                 <>
@@ -695,16 +764,17 @@ export function Designer({
                 </>
               )}
             </div>
-            {!wallpaper(theme.background) && name}
+            {!art && name}
           </button>
-        ))}
+          );
+        })}
       </div>
     </>
   );
   return (
     <div className={"designer" + (id ? " roomDesigner" : "")}>
       <div className="designStage">
-        <Preview design={d} />
+        <Preview design={d} photo={photo} />
         <div className="designStageTools">
           <button className="surprise" onClick={() => set(surprise(d))}>
             <Shuffle size={16} />
@@ -731,15 +801,15 @@ export function Designer({
         )}
         <div className="designGroup">
           <div className="sectionLabel">Фон чата</div>
-          <div className="backgrounds">
+          <div className="backgrounds baseColors">
             {Object.entries(backgrounds).map(([v, label]) => (
               <button
                 key={v}
-                aria-pressed={d.background === v}
+                aria-pressed={!photo?.options.visible && d.background === v}
                 onClick={() => set({ background: v })}
               >
                 <span data-background={v}>
-                  {d.background === v && <Check size={18} />}
+                  {!photo?.options.visible && d.background === v && <Check size={18} />}
                 </span>
                 {label}
               </button>
@@ -755,16 +825,17 @@ export function Designer({
                 key={v}
                 aria-label={"Фон · " + label}
                 title={"Фон · " + label}
-                aria-pressed={d.background === v}
+                aria-pressed={!photo?.options.visible && d.background === v}
                 onClick={() => set({ background: v })}
               >
                 <span data-wallpaper={v}>
-                  <img src={"/wall-" + v + ".jpg"} alt="" draggable={false} />
-                  {d.background === v && <Check size={17} />}
+                  <img src={"/preview-wall-" + v + ".jpg"} alt="" draggable={false} />
+                  {!photo?.options.visible && d.background === v && <Check size={17} />}
                 </span>
               </button>
             ))}
           </div>
+          {id && <PhotoSettings room={id} photo={photo} />}
           <div className="sectionLabel">Узор</div>
           <div
             className="backgrounds patternChoices"
@@ -863,7 +934,7 @@ export function Designer({
         <div className="designFooter">
           <button
             className="restoreDesign"
-            disabled={!p.rooms?.[id]}
+            disabled={!p.rooms?.[id] && !photo?.options.visible}
             onClick={() => resetRoom(id)}
           >
             <RefreshCw size={15} />

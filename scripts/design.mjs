@@ -97,7 +97,7 @@ try {
       400,
     );
   const motionFX = {kind:"silk", speed:2, amount:6, interact:true};
-  for (const kind of ["fireflies","aurora","silk","dust","none"]) {
+  for (const kind of ["fireflies","aurora","silk","dust","relief","wind","none"]) {
     const animated = {...design, motionFX:{...motionFX,kind}};
     const {seq} = await a.api("send", {room,cid:crypto.randomUUID(),design:animated});
     assert.deepEqual((await b.sync()).messages.find(m => m.seq === seq).design,animated);

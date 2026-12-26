@@ -20,6 +20,22 @@ func backdrop(_ id: String) -> LinearGradient {
   return LinearGradient(
     colors: [pair.0, pair.1], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
+struct StyleChange {
+  let scope: String
+  var values: Obj
+  let replace: Bool
+  var payload: Obj { ["scope": scope, "values": values, "replace": replace] }
+
+  func staging(in queued: [StyleChange]) -> [StyleChange] {
+    var next = self
+    if !replace, let prior = queued.first(where: { $0.scope == scope }) {
+      next = prior
+      next.values.merge(values) { _, value in value }
+    }
+    return queued.filter { $0.scope != scope } + [next]
+  }
+}
+
 extension Model {
   var baseStyle: Obj { ChatDesign().fields.merging(prefs.obj("chatStyle")) { _, v in v } }
   var chatStyle: Obj {
@@ -31,6 +47,7 @@ extension Model {
   func gap(_ grouped: Bool) -> CGFloat { activeDesign.gap(grouped) }
 
   func updateStyle(_ changes: Obj, in roomID: String? = nil, replace: Bool = false) {
+    if let roomID, roomID == room, changes["background"] != nil || (changes.isEmpty && replace) { hidePhoto() }
     var changes = changes
     // Complete static themes omit motionFX on the wire, but must override inherited motion.
     if changes["motionFX"] == nil && ChatDesign().fields.keys.allSatisfy({ changes[$0] != nil }) {
@@ -46,7 +63,8 @@ extension Model {
     } else {
       global.merge(changes) { _, v in v }
     }
-    pref("chatStyle", global)
+    let change = StyleChange(scope: roomID ?? "", values: changes, replace: replace)
+    pref("chatStyle", global, style: change)
   }
   func resetRoomStyle() { updateStyle([:], in: room, replace: true) }
   func style(_ name: String, _ value: Any, forChat: Bool = false) {
@@ -99,7 +117,7 @@ struct StyleEditor: View {
   }
   private func set(_ changes: Obj) { m.updateStyle(changes, in: forChat ? m.room : nil) }
   private var hasOverride: Bool {
-    forChat ? !m.baseStyle.obj("rooms").obj(m.room).isEmpty : raw != ChatDesign()
+    forChat ? m.shownPhoto != nil || !m.baseStyle.obj("rooms").obj(m.room).isEmpty : raw != ChatDesign()
   }
 
   var body: some View {
@@ -121,7 +139,7 @@ struct StyleEditor: View {
           m.pref("size", $0)
         }
       }
-      DesignPreview(design: preview, size: size ?? m.fontSize)
+      DesignPreview(design: preview, size: size ?? m.fontSize, photo: forChat ? m.shownPhoto : nil)
       ChoiceStrip(items: ["Темы", "Фон", "Движение", "Сообщения", "Текст"], selected: tab) {
         tab = $0
       }
@@ -165,6 +183,7 @@ struct StyleEditor: View {
       }
     }.font(.system(size: 14)).tint(m.accent)
       .disabled(sending)
+      .onAppear { if forChat && m.shownPhoto != nil { tab = 1 } }
   }
 
   private var settings: some View {
@@ -183,24 +202,29 @@ struct StyleEditor: View {
               .background(m.accent.opacity(0.11), in: Capsule()).contentShape(Capsule())
           }
         }
+        if let version = m.themeRevision {
+          MyThemes(current: preview, revision: version) { set($0.fields) }
+            .id(m.state.s("device"))
+        }
         LazyVGrid(
-          columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 11
+          columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 11
         ) {
           ForEach(ChatDesign.presets.indices, id: \.self) { i in
             let preset = ChatDesign.presets[i]
             thumbnail(
-              preset.name, active: preset.design == preview, action: { set(preset.design.fields) }
+              preset.name, active: (!forChat || m.shownPhoto == nil) && preset.design == preview, action: { set(preset.design.fields) }
             ) {
               ThemeSwatch(design: preset.design)
             }
           }
         }
       case 1:
+        if forChat { ChatPhotoControls() }
         Text("Иллюстрации").fontWeight(.semibold)
         HStack(spacing: 8) {
           ForEach(illustrations, id: \.self) { id in
             let title = ChatDesign.presets.first { $0.design.background == id }?.name ?? id
-            thumbnail(title, active: raw.background == id, action: { set(["background": id]) }) {
+            thumbnail(title, active: (!forChat || m.shownPhoto == nil) && raw.background == id, action: { set(["background": id]) }) {
               ChatBackdrop(design: ChatDesign(background: id), swatch: true).frame(height: 68)
             }
           }
@@ -210,7 +234,7 @@ struct StyleEditor: View {
           ForEach(gradients.indices, id: \.self) { i in
             let id = gradients[i]
             thumbnail(
-              backgroundTitles[i], active: raw.background == id, action: { set(["background": id]) }
+              backgroundTitles[i], active: (!forChat || m.shownPhoto == nil) && raw.background == id, action: { set(["background": id]) }
             ) {
               backdrop(id).frame(height: 44)
             }
@@ -282,15 +306,27 @@ struct StyleEditor: View {
   private var motionSettings: some View {
     let fx = raw.motionFX
     return VStack(alignment: .leading, spacing: 13) {
-      HStack(spacing: 8) {
-        ForEach(MotionFX.kinds.indices, id: \.self) { i in
+      HStack {
+        Text("Движение").fontWeight(.semibold)
+        Spacer()
+        Button { changeMotion { $0 = MotionFX() } } label: {
+          HStack(spacing: 5) {
+            if fx.kind == "none" { Image(systemName: "checkmark") }
+            Text("Без движения")
+          }.font(.system(size: 13, weight: .medium))
+            .foregroundStyle(fx.kind == "none" ? m.accent : Color.muted)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(fx.kind == "none" ? m.accent.opacity(0.12) : Color.surface, in: Capsule())
+            .contentShape(Capsule())
+        }.accessibilityAddTraits(fx.kind == "none" ? .isSelected : [])
+      }
+      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 9) {
+        ForEach(1..<MotionFX.kinds.count, id: \.self) { i in
           let kind = MotionFX.kinds[i]
           thumbnail(
             MotionFX.labels[i], active: kind == fx.kind,
             action: {
-              changeMotion { current in
-                if kind == "none" { current = MotionFX() } else { current.kind = kind }
-              }
+              changeMotion { $0.kind = kind }
             }
           ) {
             MotionSample(kind: kind).frame(height: 46)
@@ -321,7 +357,7 @@ struct StyleEditor: View {
           Text("Движение отключено в Универсальном доступе macOS.")
             .font(.system(size: 12)).foregroundStyle(Color.muted)
         } else if m.prefs["motion"] as? Bool == false {
-          Button("Включить анимации на этом устройстве") { m.pref("motion", true) }
+          Button("Включить анимации в профиле") { m.pref("motion", true) }
             .font(.system(size: 13, weight: .medium)).foregroundStyle(m.accent)
         }
       }

@@ -1,0 +1,158 @@
+.myThemes {
+  margin: 0 1px 12px;
+  font-size: 13px;
+  border-bottom: var(--edge);
+  padding-bottom: 7px;
+}
+.myThemes :is(.themeRow, .themeHead, .themeButtons, button) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.myThemes button {
+  min-height: 36px;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--accent);
+  border-radius: 10px;
+}
+.myThemes svg {
+  flex: none;
+}
+.myThemes button:disabled {
+  opacity: 0.54;
+}
+.themeHead {
+  justify-content: space-between;
+}
+.themeHead strong {
+  font-weight: 600;
+}
+.myThemes .themeRow {
+  gap: 0;
+}
+.themeRow button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+  min-height: 46px;
+  color: var(--text);
+  padding: 4px;
+}
+.themeRow button:first-child span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.themeRow button:first-child svg {
+  margin-left: auto;
+  color: var(--accent);
+}
+.themeRow button:last-child,
+.themeHead button[aria-label] {
+  width: 38px;
+  flex: none;
+  color: var(--secondary);
+}
+.designer .myThemes .themeRow .presetArt {
+  flex: none;
+  pointer-events: none;
+  gap: 4px;
+  padding: 5px;
+  margin: 0;
+  width: 48px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--wallImage, var(--chat));
+  background-size: cover;
+}
+.themeRow .presetArt i,
+.themeRow .presetArt b {
+  height: 8px;
+}
+.themeRow .presetArt i {
+  background: var(--secondary);
+  opacity: 0.65;
+}
+.themeRow [aria-pressed="true"] .presetArt {
+  border-color: var(--accent);
+}
+.roomDesigner .designStage .myThemes + .sectionLabel {
+  padding-top: 0;
+  border: none;
+}
+.myThemes .themeEditor {
+  scroll-margin-block: 14px;
+  display: grid;
+  gap: 8px;
+  margin: 2px 0 7px;
+  padding: 10px;
+  background: var(--surface);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.myThemes .themeEditor input {
+  display: block;
+  padding: 8px 10px;
+  min-height: 36px;
+  width: 100%;
+  border-radius: 9px;
+  font-size: 14px;
+  background: var(--sidebar);
+  color: var(--text);
+  border: var(--edge);
+}
+.myThemes .themeEditor input:focus-visible {
+  outline: 1px solid var(--accent);
+}
+.myThemes .themeEditor small {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.myThemes .themeButtons {
+  justify-content: space-between;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.myThemes .themeButtons button {
+  transition: none;
+  padding: 0 7px;
+}
+.myThemes .themeButtons button:last-child {
+  margin-left: auto;
+}
+.myThemes .themeButtons .commitTheme {
+  color: var(--onAccent);
+  background: var(--accent);
+  padding: 0 11px;
+}
+.myThemes .dangerTheme,
+.myThemes [role="alert"] {
+  color: var(--danger);
+}
+.myThemes .destructive {
+  background: var(--danger);
+  color: var(--onAccent);
+  padding: 0 14px;
+}
+.myThemes .expandThemes {
+  width: 100%;
+}
+.myThemes .expandThemes[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+@media (hover: hover) {
+  .myThemes :is(.themeRow, .themeHead) button:not(:disabled):hover {
+    background: var(--surface);
+  }
+}
+@media (pointer: coarse) {
+  .myThemes .themeEditor input {
+    font-size: 16px;
+  }
+  .myThemes button {
+    min-height: 40px;
+  }
+}

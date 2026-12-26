@@ -1,0 +1,115 @@
+.threadInbox,
+.threadInbox button,
+.inboxCount {
+  display: flex;
+  align-items: center;
+}
+.threadInbox {
+  z-index: 1;
+  position: relative;
+  flex: none;
+  min-height: 42px;
+  gap: 9px;
+  background: var(--sidebar);
+  border-bottom: var(--edge);
+  padding: 0 clamp(12px, 2vw, 20px);
+}
+.threadInbox button {
+  color: var(--accent);
+  font-weight: 550;
+  font-size: 13px;
+  gap: 8px;
+  border-radius: 12px;
+  min-height: 34px;
+}
+.inboxFirst {
+  flex: 1;
+}
+.inboxFirst strong {
+  font-weight: 550;
+  color: var(--text);
+}
+.inboxCount {
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 8px;
+  justify-content: center;
+  padding-inline: 5px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.inboxGroups {
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 430;
+  white-space: nowrap;
+}
+.inboxFirst .inboxArrow {
+  margin-left: auto;
+}
+.threadInbox .inboxTag {
+  gap: 4px;
+  min-height: 30px;
+  border-radius: 10px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.inboxTag:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.inboxFirst:hover strong {
+  color: var(--accent);
+}
+@media (max-width: 430px) {
+  .threadInbox {
+    gap: 6px;
+  }
+  .threadInbox button {
+    gap: 6px;
+  }
+  .inboxGroups {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .threadInbox {
+    min-height: 44px;
+  }
+  .threadInbox button {
+    min-height: 38px;
+  }
+  .threadInbox .inboxTag {
+    min-height: 34px;
+  }
+}
+@media (max-height: 355px) {
+  .threadInbox,
+  .threadInbox button,
+  .threadInbox .inboxTag {
+    min-height: 30px;
+  }
+  .inboxCount {
+    min-height: 18px;
+  }
+}
+
+.threadInbox .inboxDone {
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  color: var(--secondary);
+}
+.threadInbox .inboxDone:hover {
+  color: var(--accent);
+  background: var(--selected);
+}
+@media (max-width: 355px) {
+  .mainInbox .inboxTag svg:last-child,
+  .mainInbox .inboxArrow {
+    display: none;
+  }
+  .mainInbox .inboxFirst {
+    justify-content: flex-start;
+  }
+}

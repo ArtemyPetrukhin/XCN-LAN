@@ -121,11 +121,7 @@ try {
     startTime = performance.now();
   let running = false,
     dirty = false;
-  let read = async () => {
-    if (running) {
-      dirty = true;
-      return;
-    }
+  const read = async () => {
     running = true;
     do {
       dirty = false;
@@ -136,7 +132,20 @@ try {
     } while (dirty);
     running = false;
   };
-  clients[1].ws.on("message", read);
+  // Presence updates while peers disconnect can trigger one last sync.
+  // Drain any read before stopping the fixture or its connection resets.
+  let activeRead = Promise.resolve(),
+    readError;
+  const incoming = () => {
+    if (running) {
+      dirty = true;
+      return;
+    }
+    activeRead = read().catch((error) => {
+      readError = error;
+    });
+  };
+  clients[1].ws.on("message", incoming);
   let initial = cursor;
   await Promise.all(
     clients.map(async (x, i) => {
@@ -148,6 +157,9 @@ try {
     }),
   );
   for (let n = 0; n < 200 && arrivals.length < 200; n++) await pause(20);
+  clients[1].ws.off("message", incoming);
+  await activeRead;
+  if (readError) throw readError;
   let elapsed = performance.now() - startTime;
   assert.equal(arrivals.length, 200);
   let lists = await Promise.all(

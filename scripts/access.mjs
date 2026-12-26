@@ -6,6 +6,28 @@ try {
   const previous = await new Client().join("Надя", "надя.я");
   const viewer = await new Client().join("Ася", "asya");
   const linkedOwner = await new Client().join("", "vera", true);
+  const pendingLinks = [];
+  for (let i = 0; i < 2; i++) {
+    const device = new Client();
+    const claim = await device.api("join", { link: true, nick: "asya" });
+    pendingLinks.push({ device, ...claim });
+  }
+  for (let i = 0; i < 12; i++) {
+    const { tickets } = await viewer.sync();
+    assert.deepEqual(
+      tickets.map((t) => t.code),
+      pendingLinks.map((t) => t.code),
+    );
+    assert(tickets.every((t) => t.link && !t.assisted));
+    assert.equal((await owner.sync()).tickets.length, 0);
+  }
+  for (const claim of pendingLinks) {
+    const [first] = (await viewer.sync()).tickets;
+    assert.equal(first.code, claim.code);
+    await viewer.api("deny", { id: first.id });
+    await claim.device.api("claim", { key: claim.key }, 403);
+  }
+  console.log("PASS stable device request order, same account only");
   const room = (await owner.api("chat", { ids: [previous.uid] })).id;
   const saved = (await previous.send("заметка", previous.uid)).seq;
   const { seq } = await owner.send(
@@ -53,10 +75,11 @@ try {
   await fresh.api("join", { ...request, recovery: "extra" }, 400);
   const stale = await fresh.api("join", { link: true, nick: request.nick });
   const t = (await previous.sync()).tickets[0];
+  assert.equal(t.link, true);
   await previous.api("approve", { id: t.id });
   const first = await fresh.api("join", request);
   const q = (await owner.sync()).tickets.find((x) => x.assisted);
-  assert(q && !q.code);
+  assert(q && !q.code && !q.link);
   assert(!(await viewer.sync()).tickets.length);
   assert(!(await linkedOwner.sync()).tickets.length);
   await linkedOwner.api("approve", { id: q.id, code: first.code }, 403);

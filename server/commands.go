@@ -15,6 +15,12 @@ func unpack(list []D, viewer string) []D {
 			m[k] = v
 		}
 		delete(m, "body")
+		delete(m, "pinOrder")
+		// Legacy helpers allowed edits to copies. Never label an altered
+		// message with the original author's name.
+		if m.b("forwarded") && m.b("edited") {
+			delete(m, "forwardAuthor")
+		}
 		if m["file"] != nil {
 			m["mime"] = audioMIME(m.s("mime"), m.s("filename"), false)
 		}
@@ -27,6 +33,9 @@ func unpack(list []D, viewer string) []D {
 }
 
 const fields = "SELECT seq,room,uid,cid,body FROM messages "
+
+// Only the author may receive this snapshot, after all access checks.
+type editConflict string
 
 var stickerLabels = loadStickerLabels()
 
@@ -53,7 +62,7 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 	switch op {
 	case "approve", "deny":
 		for _, q := range s.pending {
-			if q.Target == u && q.ID == a.s("id") && q.Exp >= now() && q.Status == "" {
+			if q.Target == u && q.ID == a.s("id") && q.Exp > now() && q.Status == "" {
 				if q.Assisted {
 					need(u == s.owner && d.i("host") == 1, 403, "Откройте приложение на Mac организатора")
 					if op == "approve" && !strings.EqualFold(a.s("code"), q.Code) {
@@ -81,6 +90,12 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 	case "logout":
 		run(t, "DELETE FROM devices WHERE id=?", d["id"])
 		return ok
+	case "deviceName":
+		nameDevice(t, u, a)
+		return ok
+	case "revokeOthers":
+		count := revokeOthers(t, u, d.s("id"), a)
+		return D{"ok": true, "count": count}
 	case "revoke":
 		cond := " AND uid=?"
 		args := []any{a.s("id"), u}
@@ -97,6 +112,12 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 		valid(name, one(t, "SELECT nick FROM users WHERE id=?", u).s("nick"))
 		run(t, "UPDATE users SET name=? WHERE id=?", name, u)
 		return ok
+	case "folder":
+		return changeFolder(t, u, a)
+	case "themeLibrary":
+		return themeLibrary(t, u, a)
+	case "manageCollection":
+		return manageCollection(t, u, a)
 	case "prefs":
 		settings := parse(one(t, "SELECT settings FROM users WHERE id=?", u).s("settings"))
 		k := a.s("key")
@@ -104,44 +125,58 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 		v := a["value"]
 		switch k {
 		case "avatar":
-			need(strings.HasPrefix(a.s("value"), "data:image/jpeg;base64,") && len(a.s("value")) < 165000, 400, "Выберите фото меньшего размера")
+			v = validateAvatar(v)
+			if expected, present := a["previousAvatar"]; present {
+				prior, ok := expected.(string)
+				stored, _ := settings["avatar"].(string)
+				need(ok, 400, "Проверьте версию фото")
+				need(stored == v || prior == avatarVersion(stored), 409, "Фото изменилось на другом устройстве. Проверьте выбор.")
+			}
 		case "theme", "size":
 			n, ok := v.(float64)
 			need(ok && n == float64(int(n)) && ((k == "theme" && n >= 0 && n <= 2) || (k == "size" && n >= 13 && n <= 23)), 400, "Неверное значение")
 		case "chatStyle":
 			_, ok := v.(map[string]any)
 			need(ok && len(js(v)) <= 32768, 400, "Проверьте настройки оформления чата")
+			if updates, present := a["styleChanges"]; present {
+				v = applyStyleChanges(t, u, settings, updates)
+			}
 		case "accent":
-			need(len(a.s("value")) == 7 && strings.HasPrefix(a.s("value"), "#"), 400, "Неверный цвет")
-		case "folders", "collections":
+			need(rgbHex.MatchString(a.s("value")), 400, "Неверный цвет")
+			v = strings.ToLower(a.s("value"))
+		case "folders":
+			v = folders(v, true)
+		case "collections":
 			items, ok := v.([]any)
 			need(ok && len(items) <= 128, 400, "Неверный список")
 			for _, item := range items {
-				if k == "collections" {
-					_, ok := item.(string)
-					need(ok, 400, "Неверное название")
-				} else {
-					f, ok := item.(map[string]any)
-					need(ok, 400, "Неверная папка")
-					_, ok = f["title"].(string)
-					need(ok, 400, "Проверьте название")
-					if f["ids"] == nil {
-						f["ids"] = []string{}
-					}
-				}
+				_, ok := item.(string)
+				need(ok, 400, "Неверное название")
 			}
 		default:
 			_, ok := v.(bool)
 			need(ok, 400, "Нужен переключатель")
 		}
-		settings[k] = v
-		need(len(js(settings)) <= 220000, 400, "Слишком много данных профиля")
-		run(t, "UPDATE users SET settings=? WHERE id=?", js(settings), u)
+		if k == "avatar" && v == "" {
+			delete(settings, k)
+		} else {
+			settings[k] = v
+		}
+		storePreferences(t, u, settings)
+		if k == "chatStyle" && a["styleChanges"] != nil {
+			return D{"ok": true, "style": v}
+		}
+		if k == "avatar" {
+			return D{"ok": true, "avatarVersion": avatarVersion(v.(string))}
+		}
 		return ok
 	case "chat":
 		ids, _ := a["ids"].([]any)
-		name := a.s("title")
-		need(len(ids) > 0 && len(ids) <= 200 && len([]rune(name)) <= 64, 400, "Выберите собеседников")
+		name := ""
+		if raw, specified := a["title"]; specified && raw != "" {
+			name = groupText(raw, false)
+		}
+		need(len(ids) > 0 && len(ids) <= 200, 400, "Выберите собеседников")
 		kind, role := "group", "admin"
 		if name == "" {
 			need(len(ids) == 1, 400, "Введите название группы")
@@ -160,21 +195,51 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			run(t, "INSERT OR IGNORE INTO members(room,uid,role) VALUES(?,?,'member')", r, text(v))
 		}
 		return D{"id": r}
+	case "locate":
+		return locateMessage(t, u, a)
 	case "sync":
 		me := one(t, "SELECT * FROM users WHERE id=?", u)
 		rev := one(t, "SELECT rev FROM hub").i("rev")
 		since := a.i("cursor")
-		full := since <= 0 || since > rev || since < rev-1000
-		users := rows(t, "SELECT id,name,nick,json_extract(settings,'$.avatar') avatar FROM users ORDER BY name")
+		collections := collectionState(t, u)
+		full := since <= 0 || since > rev || since < rev-1000 || since < collections.i("reset")
+		settings := parse(me.s("settings"))
+		users := s.profileRoster(t, a, settings)
 		for _, user := range users {
 			user["online"] = s.online(user.s("id"))
 		}
 		rooms := rows(t, `SELECT id,title,kind,role,seen,got,mute,archive,
- (SELECT count(*) FROM messages WHERE room=id AND seq>seen AND uid<>? AND json_extract(body,'$.deleted') IS NULL) unread,
- (SELECT count(*) FROM messages WHERE room=id AND seq>seen AND uid<>? AND EXISTS (SELECT 1 FROM json_each(messages.body,'$.mentions') WHERE value=?)) mentions
- FROM rooms JOIN members ON id=room WHERE uid=?`, u, u, u, u)
+ coalesce((SELECT rank FROM room_pins p WHERE p.room=members.room AND p.uid=members.uid),0) AS pinRank,
+ about,tone,symbol,version AS groupVersion,coalesce(revision,0) AS rosterVersion
+ FROM rooms JOIN members ON id=room LEFT JOIN group_profiles ON group_id=id LEFT JOIN group_rosters ON roster_room=id WHERE uid=?`, u)
 		msgs := []D{}
 		for _, c := range rooms {
+			if c.s("kind") == "saved" && c.s("id") == u {
+				c["savedCounts"] = s.savedCounts(t, u, settings)
+				c["collectionVersion"] = collections.i("version")
+				c["collectionKeys"] = collectionKeys(t, u)
+				c["themeRevision"] = themeRevision(t, u)
+			}
+			if c.s("kind") != "group" || c.s("id") == "general" {
+				delete(c, "rosterVersion")
+			}
+			if c.i("groupVersion") == 0 {
+				delete(c, "about")
+				delete(c, "tone")
+				delete(c, "symbol")
+				delete(c, "groupVersion")
+			}
+			// 0 and 1 retain their original meaning. Older clients see the
+			// selective setting as muted and won't send unwanted alerts.
+			switch c.i("mute") {
+			case 0:
+				c["alerts"] = "all"
+			case 2:
+				c["alerts"], c["mute"] = "important", 1
+			default:
+				c["alerts"] = "off"
+			}
+			attachReadState(t, c, u)
 			c["people"] = rows(t, "SELECT uid,role,got,seen FROM members WHERE room=?", c["id"])
 			if full {
 				msgs = append(msgs, roomPage(t, c.s("id"), u, 0)...)
@@ -183,62 +248,60 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 		if !full {
 			msgs = syncChanges(t, u, since)
 		}
-		devices := rows(t, "SELECT id,uid,label,expires,host FROM devices WHERE expires>? AND (uid=? OR ?=?)", now(), u, u, s.owner)
-		tickets := []D{}
+		attachLater(t, rooms, u)
+		attachMessagePins(t, rooms, u)
+		devices := s.deviceList(t, u, d.s("id"))
+		// A new application must not replace a code currently being compared.
+		pending := make([]*Ticket, 0, len(s.pending))
 		for _, q := range s.pending {
-			if q.Exp > now() && q.Target == u && q.Status == "" {
-				ticket := D{"id": q.ID, "nick": q.Nick, "name": q.Name, "device": q.Device}
-				if q.Assisted {
-					if d.i("host") != 1 {
-						continue
-					}
-					ticket["assisted"] = true
-				} else {
-					ticket["code"] = q.Code
-				}
-				tickets = append(tickets, ticket)
+			if q.Exp > now() && q.Target == u && q.Status == "" && (!q.Assisted || d.i("host") == 1) {
+				pending = append(pending, q)
 			}
 		}
-		return D{"me": u, "owner": s.owner, "device": d["id"], "settings": parse(me.s("settings")), "users": users, "rooms": rooms, "messages": msgs, "devices": devices, "tickets": tickets, "cursor": rev, "full": full}
+		slices.SortFunc(pending, func(a, b *Ticket) int {
+			if order := a.Created.Compare(b.Created); order != 0 {
+				return order
+			}
+			return strings.Compare(a.ID, b.ID)
+		})
+		tickets := make([]D, 0, len(pending))
+		for _, q := range pending {
+			ticket := D{"id": q.ID, "nick": q.Nick, "name": q.Name, "device": q.Device}
+			if q.Assisted {
+				ticket["assisted"] = true
+			} else {
+				ticket["code"] = q.Code
+				if q.Link && q.Recovery == "" {
+					ticket["link"] = true
+				}
+			}
+			tickets = append(tickets, ticket)
+		}
+		settings["folders"] = folders(settings["folders"], false)
+		return D{"me": u, "owner": s.owner, "device": d["id"], "settings": settings, "deliveryAPI": 1, "folderAPI": 1, "uploadAPI": 1, "searchAPI": 1, "aroundAPI": 1, "globalSearchAPI": 1, "discussionAPI": 1, "alertAPI": 1, "deviceAPI": 1, "roomPinAPI": 1, "messagePinAPI": 1, "groupAPI": 1, "avatarAPI": 1, "leaveAPI": 1, "forwardAPI": 1, "laterAPI": 1, "messageLinkAPI": 1, "users": users, "rooms": rooms, "messages": msgs, "devices": devices, "tickets": tickets, "cursor": rev, "full": full}
 	}
 	mem := one(t, "SELECT * FROM members JOIN rooms ON room=id WHERE room=? AND uid=?", r, u)
 	need(mem.s("uid") == u, 403, "Нет доступа к беседе")
 	switch op {
 	case "thread":
-		return threadHistory(t, a, r, u)
+		page := threadHistory(t, a, r, u)
+		page["cursor"] = one(t, "SELECT rev FROM hub").i("rev")
+		return page
 	case "media":
 		return mediaHistory(t, a, u, r)
-	case "history", "search":
-		if op == "history" {
-			return D{"messages": roomPage(t, r, u, a.i("before"))}
-		}
-		query := strings.ToLower(a.s("query"))
-		found := []D{}
-		before := a.i("before")
-		if before <= 0 {
-			before = 1 << 62
-		}
-		for len(found) < 100 {
-			list := unpack(rows(t, fields+"WHERE room=? AND seq<? ORDER BY seq DESC LIMIT 150", r, before), u)
-			for _, m := range list {
-				before = m.i("seq")
-				if !m.b("deleted") && (strings.Contains(strings.ToLower(m.s("text")+" "+m.s("filename")), query) || taskMatches(m, query)) {
-					found = append(found, m)
-					if len(found) == 100 {
-						break
-					}
-				}
-			}
-			if len(list) < 150 {
-				break
-			}
-		}
-		return D{"messages": found}
+	case "history":
+		return D{"messages": roomPage(t, r, u, a.i("before")), "cursor": one(t, "SELECT rev FROM hub").i("rev")}
+	case "leaveGroup":
+		return leaveGroup(t, mem, a)
 	case "member":
 		who := a.s("id")
 		need(mem.s("kind") == "group" && mem.s("role") == "admin" && who != u && (r != "general" || who != s.owner), 403, "Нужны права администратора")
 		need(one(t, "SELECT id FROM users WHERE id=?", who).s("id") != "", 400, "Нет участника")
 		role := a.s("role")
+		if expected, ok := a["previous"]; ok {
+			actual := one(t, "SELECT role FROM members WHERE room=? AND uid=?", r, who).s("role")
+			need(expected == actual, 409, "Роль участника изменилась. Проверьте её ещё раз.")
+		}
 		if role == "remove" {
 			need(r != "general", 403, "Общий доступен всем")
 			run(t, "DELETE FROM members WHERE room=? AND uid=?", r, who)
@@ -247,20 +310,34 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			run(t, "INSERT INTO members(room,uid,role) VALUES(?,?,?) ON CONFLICT(room,uid) DO UPDATE SET role=excluded.role", r, who, role)
 		}
 		return ok
+	case "groupProfile":
+		return changeGroupProfile(t, mem, a)
+	case "later":
+		return setLater(t, mem, a)
+	case "pin":
+		return setMessagePin(t, mem, a)
+	case "roomPin":
+		return setRoomPin(t, mem, a)
+	case "alerts":
+		mode, _ := a["mode"].(string)
+		var value int
+		switch mode {
+		case "all":
+			value = 0
+		case "off":
+			value = 1
+		case "important":
+			value = 2
+		default:
+			panic(Fault{400, "Выберите режим уведомлений"})
+		}
+		run(t, "UPDATE members SET mute=? WHERE room=? AND uid=?", value, r, u)
+		return ok
 	case "mute", "archive":
 		run(t, "UPDATE members SET "+op+"=? WHERE room=? AND uid=?", a.b("value"), r, u)
 		return ok
 	case "ack":
-		seen := int64(0)
-		if a.b("read") {
-			seen = n
-		}
-		if mem.i("got") >= n && mem.i("seen") >= seen {
-			return D{"same": true}
-		}
-		need(one(t, "SELECT seq FROM messages WHERE seq=? AND room=?", n, r).i("seq") == n, 400, "Неизвестное сообщение")
-		run(t, "UPDATE members SET seen=max(seen,?),got=max(got,?) WHERE room=? AND uid=?", seen, n, r, u)
-		return ok
+		return acknowledge(t, mem, n, a.b("read"))
 	}
 	rev := one(t, "UPDATE hub SET rev=rev+1 RETURNING rev").i("rev")
 	body := a.s("text")
@@ -286,7 +363,7 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			need(existing.s("room") == r, 409, "Конфликт ID")
 			return existing
 		}
-		m := D{"text": body, "time": time.Now().UTC().Format(time.RFC3339Nano), "silent": a.b("silent"), "collection": a.s("collection")}
+		m := D{"text": body, "time": time.Now().UTC().Format(time.RFC3339Nano), "silent": a.b("silent"), "collection": resolveDestination(t, u, r, a)}
 		if op == "save" {
 			need(r == u, 403, "Выберите Избранное")
 			need(a["thread"] == nil && a["quoteText"] == nil, 400, "Сохраните сообщение без комментария")
@@ -303,6 +380,12 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			for _, k := range []string{"text", "file", "filename", "mime", "size", "rain", "sticker", "design"} {
 				if v, yes := orig[k]; yes {
 					m[k] = v
+				}
+			}
+			if orig.b("forwarded") {
+				m["forwarded"], m["frozen"] = true, true
+				if !orig.b("edited") && orig["forwardAuthor"] != nil {
+					m["forwardAuthor"] = orig["forwardAuthor"]
 				}
 			}
 			m["source"] = src["room"]
@@ -344,7 +427,11 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 		if root := m.i("thread"); root > 0 {
 			changeCommentCount(t, r, root, rev, 1)
 		}
-		return D{"seq": seq}
+		confirmed := D{"seq": seq}
+		if a["collectionKey"] != nil && m.s("collection") == "" {
+			confirmed["unfiled"] = true
+		}
+		return confirmed
 	}
 	row := one(t, "SELECT uid,body FROM messages WHERE room=? AND seq=?", r, n)
 	need(row.s("uid") != "", 404, "Сообщение не найдено")
@@ -364,11 +451,23 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			m = deleted
 		} else if op == "collection" {
 			need(r == u, 403, "Только для избранного")
-			m["collection"] = a.s("collection")
+			name, valid := a["collection"].(string)
+			need(valid && len(name) <= 200, 400, "Проверьте название подборки")
+			if raw, ok := a["version"]; ok {
+				need(collectionState(t, u).i("version") == threadSeq(raw, true), 409, "Подборки изменились. Откройте список заново.")
+				data := parse(one(t, "SELECT settings FROM users WHERE id=?", u).s("settings"))
+				need(name == "" || slices.Contains(savedNames(data), name), 409, "Подборка больше недоступна")
+				need(m.s("collection") == name || m.s("collection") == a["previous"], 409, "Запись уже перенесли. Выберите её ещё раз.")
+			}
+			m["collection"] = strings.TrimSpace(name)
 		} else {
+			need(!m.b("forwarded"), 409, "Пересланную копию нельзя редактировать")
 			need(m["design"] == nil, 409, "Оформление чата нельзя редактировать")
 			need(m["sticker"] == nil, 409, "Стикер нельзя редактировать")
-			need(body != "", 400, "Введите текст")
+			// Clearing a caption must be explicit. A missing or null text
+			// must never erase an existing caption.
+			_, textPresent := a["text"].(string)
+			need(textPresent && (body != "" || m.s("file") != ""), 400, "Введите текст")
 			if m["tasks"] != nil {
 				need(!m.b("frozen"), 409, "Сохранённый список нельзя изменить")
 				_, changingItems := a["tasks"]
@@ -380,13 +479,23 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 				need(!pollClosed(m) && !m.b("started") && len(votes) == 0, 409, "Вопрос можно изменить только до начала голосования")
 				validateQuestion(a)
 			}
+			// Compare only text. A new reaction, comment or completed task
+			// must not conflict with an edit to the message or list title.
+			if raw, present := a["baseText"]; present {
+				base, valid := raw.(string)
+				need(valid, 400, "Нужен исходный текст сообщения")
+				current := m.s("text")
+				if current == body {
+					return D{"ok": true, "same": true}
+				}
+				if current != base {
+					panic(editConflict(current))
+				}
+			}
 			m["text"] = body
 			m["edited"] = true
 			updateMentions(t, m, r)
 		}
-	case "pin":
-		need(mem.s("kind") != "group" || mem.s("role") == "admin", 403, "Закрепляет администратор")
-		m["pin"] = !m.b("pin")
 	case "react":
 		reactions, _ := m["reactions"].(map[string]any)
 		if reactions == nil {

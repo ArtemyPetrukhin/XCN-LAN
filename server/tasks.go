@@ -29,15 +29,15 @@ func createTasks(m, a D) {
 	m["tasks"] = tasks
 }
 
-func taskMatches(m D, query string) bool {
+func matchingTaskTitle(m D, query string) string {
 	tasks, _ := m["tasks"].([]any)
 	for _, value := range tasks {
 		item, ok := value.(map[string]any)
 		if ok && strings.Contains(strings.ToLower(D(item).s("title")), query) {
-			return true
+			return D(item).s("title")
 		}
 	}
-	return false
+	return ""
 }
 
 // The caller has already taken the SQLite write lock for this revision. Read

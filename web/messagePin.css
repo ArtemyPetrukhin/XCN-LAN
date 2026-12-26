@@ -1,0 +1,33 @@
+.messagePin .inboxFirst {
+  min-width: 0;
+  text-align: left;
+}
+.messagePin svg,
+.messagePin strong,
+.messagePin .pinList {
+  flex: none;
+}
+.messagePin .inboxFirst span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--secondary);
+  font-weight: 420;
+}
+.messagePin .inboxFirst:hover span {
+  color: var(--text);
+}
+.messagePin .pinList {
+  padding-inline: 4px;
+}
+@media (max-width: 430px) {
+  .messagePin .inboxFirst strong {
+    display: none;
+  }
+}
+@media (max-height: 420px) {
+  .dialog:has(.messagePin) .threadInbox,
+  .dialog:has(.messagePin) .threadInbox button {
+    min-height: 28px;
+  }
+}

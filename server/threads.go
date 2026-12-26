@@ -127,7 +127,9 @@ func roomPage(t *sql.Tx, room, viewer string, before int64) []D {
 }
 
 func syncChanges(t *sql.Tx, viewer string, since int64) []D {
-	list := unpack(rows(t, fields+"WHERE rev>? AND room IN (SELECT room FROM members WHERE uid=?)", since, viewer), viewer)
+	// This path is limited to the last 1000 revisions. Selecting by room
+	// instead scans each participant's entire history on every socket event.
+	list := unpack(rows(t, fields+"INDEXED BY delta WHERE rev>? AND room IN (SELECT room FROM members WHERE uid=?)", since, viewer), viewer)
 	list = includeThreadRoots(t, list, viewer)
 	// An old root with a newly changed count is also outside the regular page.
 	first := map[string]int64{}

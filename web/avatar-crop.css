@@ -1,0 +1,285 @@
+.sheet:has(.avatarCrop) {
+  width: min(414px, calc(100% - 16px));
+  padding: 16px 20px 18px;
+  max-height: calc(100% - 16px);
+  overscroll-behavior: contain;
+}
+.avatarCrop {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.avatarCrop .avatarTop,
+.avatarCrop .avatarBottom,
+.avatarCrop .avatarZoom,
+.avatarCrop .avatarBackdrop,
+.avatarCrop .avatarFit,
+.avatarCrop .avatarConflict {
+  display: flex;
+  align-items: center;
+}
+.sheet .avatarCrop h2 {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  font-size: 20px;
+  letter-spacing: -0.04em;
+}
+.avatarCrop .avatarTop button,
+.avatarCrop .avatarZoom button,
+.avatarCrop .avatarBackdrop button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 13px;
+}
+.avatarCrop .avatarTop button:hover,
+.avatarCrop .avatarZoom button:hover {
+  background: var(--surface);
+}
+.avatarCrop .avatarWindow {
+  position: relative;
+  width: min(100%, clamp(172px, calc(100dvh - 310px), 336px));
+  aspect-ratio: 1;
+  margin: auto;
+  border-radius: 16px;
+  overflow: hidden;
+  outline: var(--edge);
+  background: var(--surface);
+}
+.avatarCrop .avatarWindow:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.avatarCrop .avatarWindow canvas {
+  display: block;
+  cursor: grab;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.avatarCrop .avatarWindow canvas:active {
+  cursor: grabbing;
+}
+.avatarCrop .avatarWindow:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  border: 1.5px solid #ffffffc2;
+  box-shadow: 0 0 0 360px #09090cb0;
+}
+.avatarCrop .avatarZoom input {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--accent);
+  height: 28px;
+  padding: 0;
+}
+.avatarCrop .avatarFit {
+  padding: 3px;
+  border-radius: 13px;
+  background: var(--surface);
+}
+.avatarCrop .avatarFit button {
+  flex: 1;
+  border-radius: 10px;
+  height: 36px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--secondary);
+}
+.avatarCrop .avatarFit button[aria-pressed="true"] {
+  background: var(--selected);
+  box-shadow: 0 1px 3px #0001;
+  color: var(--text);
+}
+.avatarCrop .avatarBackdrop {
+  justify-content: space-evenly;
+}
+.avatarCrop .avatarBackdrop button span {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  outline: var(--edge);
+}
+.avatarCrop .avatarBackdrop button[aria-pressed="true"] span {
+  box-shadow:
+    0 0 0 2px var(--sidebar),
+    0 0 0 4px var(--accent);
+}
+.avatarCrop .avatarConflict,
+.avatarCrop [role="alert"] {
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--secondary);
+  margin: 0;
+}
+.avatarCrop .avatarConflict img {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+.avatarCrop [role="alert"] {
+  color: var(--danger);
+}
+.avatarCrop .avatarBottom {
+  position: sticky;
+  bottom: -2px;
+  gap: 10px;
+  background: var(--sidebar);
+  padding-block: 3px;
+}
+.sheet .avatarCrop .avatarBottom button {
+  margin: 0;
+  min-height: 44px;
+  font-size: 15px;
+  padding: 6px 12px;
+}
+.sheet .avatarCrop .avatarBottom .link {
+  width: 26%;
+  padding-inline: 4px;
+}
+.sheet .avatarCrop .avatarBottom .primary {
+  flex: 1;
+}
+@media (max-width: 480px), (max-height: 640px) {
+  .sheet:has(.avatarCrop) {
+    padding: 8px 14px max(10px, env(safe-area-inset-bottom));
+  }
+  .avatarCrop {
+    gap: 4px;
+  }
+  .avatarCrop .avatarWindow {
+    width: min(100%, clamp(162px, calc(100dvh - 265px), 332px));
+  }
+  .avatarCrop:has(.avatarConflict, [role="alert"]) .avatarWindow {
+    width: min(100%, clamp(136px, calc(100dvh - 371px), 303px));
+  }
+}
+@media (max-height: 430px) and (min-width: 481px) {
+  .sheet:has(.avatarCrop) {
+    width: min(658px, calc(100% - 16px));
+  }
+  .avatarCrop {
+    display: grid;
+    grid-template-columns: minmax(150px, 1fr) minmax(225px, 1fr);
+    gap: 3px 14px;
+  }
+  .avatarCrop .avatarWindow,
+  .avatarCrop:has(.avatarConflict, [role="alert"]) .avatarWindow {
+    width: min(100%, calc(100dvh - 60px));
+    grid-row: 1 / span 7;
+  }
+  .avatarCrop > *:not(.avatarWindow) {
+    grid-column: 2;
+  }
+}
+
+.profilePortrait {
+  padding: 12px 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 112px;
+  border-top: var(--edge);
+}
+.profilePortrait button:not(.editPortrait) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 0 12px;
+  margin-left: 90px;
+  min-height: 44px;
+  font-weight: 550;
+  font-size: 15px;
+}
+.profilePortrait .editPortrait {
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0;
+  border-radius: 50%;
+}
+.profilePortrait .editPortrait svg {
+  position: absolute;
+  right: -1px;
+  bottom: 0;
+  border: 2px solid var(--canvas);
+  background: var(--accent);
+  color: var(--onAccent);
+  border-radius: 50%;
+  padding: 5px;
+}
+.choosePortrait {
+  color: var(--accent);
+}
+.removePortrait {
+  color: var(--danger);
+}
+
+.sheet:has(.avatarCrop) > .close {
+  width: 44px;
+  height: 44px;
+  right: 14px;
+  top: 16px;
+}
+.avatarCrop .avatarTop {
+  padding-right: 40px;
+}
+.avatarCrop .avatarFit button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+@media (max-width: 480px), (max-height: 640px) {
+  .sheet:has(.avatarCrop) > .close {
+    top: 8px;
+    right: 10px;
+  }
+  .sheet .avatarCrop h2 {
+    font-size: 18px;
+  }
+}
+@media (max-width: 365px) {
+  .sheet:has(.avatarCrop) {
+    width: calc(100% - 8px);
+    padding-inline: 10px;
+  }
+  .sheet:has(.avatarCrop) > .close {
+    right: 6px;
+  }
+  .sheet .avatarCrop h2 {
+    font-size: 17px;
+  }
+}
+
+@media (min-width: 481px) and (min-height: 641px) {
+  .avatarCrop:has(.avatarConflict, [role="alert"]) .avatarWindow {
+    width: min(100%, calc(100dvh - 397px), 314px);
+  }
+}
+.avatarCrop .avatarFit button[aria-pressed="true"] {
+  box-shadow:
+    0 1px 3px #0002,
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 65%, transparent);
+  color: var(--text);
+  transition: none;
+}
+.avatarCrop .avatarFit button[aria-pressed="false"] {
+  transition: none;
+}

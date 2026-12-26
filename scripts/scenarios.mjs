@@ -15,9 +15,12 @@ import {
 import { once } from "node:events";
 import { setTimeout as pause } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import https from "node:https";
+import http2 from "node:http2";
+import { tlsConfig } from "./tls-fixture.mjs";
+import { brotliDecompressSync } from "node:zlib";
 import WebSocket from "ws";
 import assert from "node:assert/strict";
 function event(ws, op) {
@@ -198,38 +201,9 @@ try {
     "PASS dropped HTTP response and WebSocket after commit, retry exactly once",
   );
   await stop();
-  const key = dir + "/test.key",
-    cert = dir + "/test.crt",
-    conf = dir + "/tls.conf";
-  writeFileSync(
-    conf,
-    "[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\nCN=" +
-      ip +
-      "\n[v3]\nsubjectAltName=IP:" +
-      ip +
-      "\nbasicConstraints=critical,CA:true\n",
-  );
-  execFileSync(
-    "openssl",
-    [
-      "req",
-      "-x509",
-      "-nodes",
-      "-newkey",
-      "rsa:2048",
-      "-days",
-      "1",
-      "-keyout",
-      key,
-      "-out",
-      cert,
-      "-config",
-      conf,
-    ],
-    { stdio: "ignore" },
-  );
-  await start({ ...cfg, create: false, pilot: false, domain: ip, key, cert });
-  let ca = readFileSync(cert);
+  const tls = tlsConfig();
+  await start({ ...tls, create: false });
+  const ca = readFileSync(tls.cert);
   const health = await new Promise((resolve, reject) =>
     https
       .get(url + "/health", { ca }, (r) => {
@@ -245,10 +219,85 @@ try {
     headers: owner.headers,
   });
   await once(wss, "open");
-  let pong = event(wss, "pong");
-  wss.send('{"op":"ping"}');
-  await pong;
-  wss.close();
+  // The test certificate is trusted only on these local connections.
+  const session = http2.connect(url, { ca, servername: "" });
+  const fetchStream = (path, command) =>
+    new Promise((resolve, reject) => {
+      const stream = session.request({
+        ":method": command ? "POST" : "GET",
+        ":path": path,
+        "accept-encoding": "br",
+        ...(command ? owner.headers : {}),
+      });
+      const bytes = [];
+      let headers;
+      stream.on("response", (h) => {
+        headers = h;
+      });
+      stream.on("data", (chunk) => bytes.push(chunk));
+      stream.on("end", () => resolve({ headers, bytes: Buffer.concat(bytes) }));
+      stream.on("error", reject);
+      stream.setTimeout(6000, () =>
+        stream.destroy(new Error("HTTP/2 timeout")),
+      );
+      stream.end(command ? JSON.stringify(command) : undefined);
+    });
+  try {
+    await once(session, "connect");
+    assert.equal(session.alpnProtocol, "h2");
+    assert(session.socket.authorized);
+    const home = await fetchStream("/");
+    assert.equal(home.headers[":status"], 200);
+    const scripts = [
+      ...home.bytes.toString().matchAll(/"(\/assets\/[^"]+\.(?:js|css))"/g),
+    ].map((match) => match[1]);
+    assert(scripts.length >= 2);
+    const previews = ["wtf", "law"].flatMap((pack) =>
+      Array.from(
+        { length: 9 },
+        (_, i) => "/preview-" + pack + "-" + (i + 1) + ".png",
+      ),
+    );
+    const cid = crypto.randomUUID();
+    const pong = event(wss, "pong");
+    wss.send('{"op":"ping"}');
+    const [sent, code, images] = await Promise.all([
+      fetchStream("/api/v1", {
+        op: "send",
+        room: "general",
+        text: "Пришло по HTTPS",
+        cid,
+      }),
+      Promise.all(scripts.map((path) => fetchStream(path))),
+      Promise.all(previews.map((path) => fetchStream(path))),
+      pong,
+    ]);
+    assert.equal(sent.headers[":status"], 200);
+    assert.equal(sent.headers["cache-control"], "no-store");
+    assert.equal(sent.headers["content-encoding"], undefined);
+    for (const script of code) {
+      assert.equal(script.headers[":status"], 200);
+      assert.equal(script.headers["content-encoding"], "br");
+      assert(brotliDecompressSync(script.bytes).length > 0);
+    }
+    for (const image of images) {
+      assert.equal(image.headers[":status"], 200);
+      assert.equal(image.headers["content-type"], "image/png");
+      assert.equal(image.bytes.readUInt32BE(16), 208);
+    }
+    const sync = await fetchStream("/api/v1", { op: "sync" });
+    assert.equal(sync.headers[":status"], 200);
+    assert.equal(
+      JSON.parse(sync.bytes).messages.filter((m) => m.cid === cid).length,
+      1,
+    );
+    console.log(
+      "PASS one HTTP/2 connection, concurrent send, sync, 18 previews and Brotli code during WSS ping",
+    );
+  } finally {
+    session.destroy();
+    wss.close();
+  }
   console.log(
     "PASS HTTPS & WSS, ephemeral certificate trusted only by test process",
   );

@@ -89,10 +89,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
       if event.modifierFlags.contains(.command), event.keyCode == 9, self.m.writing,
         !self.m.room.isEmpty, self.m.modal.isEmpty
       {
-        if let f = (NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL])?.first,
-          f.isFileURL
+        if let files = NSPasteboard.general.readObjects(forClasses: [NSURL.self],
+          options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty
         {
-          self.m.upload(f)
+          self.m.attachFiles(files)
           return nil
         }
         if let im = NSImage(pasteboard: .general), let d = im.tiffRepresentation,
@@ -102,13 +102,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
             UUID().uuidString + ".png")
           do {
             try png.write(to: dest)
-            self.m.upload(dest)
+            self.m.upload(dest, temporaryName: "Изображение.png")
           } catch { self.m.hint("Не удалось вставить изображение") }
           return nil
         }
       }
       return event
     }
+    let system = NotificationCenter.default
+    for name in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange, .NSSystemClockDidChange] {
+      system.addObserver(self, selector: #selector(refreshCalendar), name: name, object: nil)
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(refreshCalendar), name: NSWorkspace.didWakeNotification, object: nil)
     front()
     m.start()
   }
@@ -116,6 +122,23 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) { completionHandler([.banner, .sound]) }
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completion: @escaping () -> Void
+  ) {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+      let payload = response.notification.request.content.userInfo as? Obj,
+      let alert = MessageAlert(payload: payload)
+    else {
+      completion()
+      return
+    }
+    Task { @MainActor in
+      self.front()
+      self.m.followAlert(alert)
+      completion()
+    }
+  }
   @objc func front() {
     window.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -152,12 +175,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
     return true
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if m.hosting
-      && !confirm(
-        "Выйти и остановить сервер?",
-        "В сети \(m.online) чел. Чат будет недоступен до следующего запуска.")
-    {
-      return .terminateCancel
+    if m.hosting || !m.pendingMediaWarning.isEmpty {
+      let title = m.hosting ? "Выйти и остановить сервер?" : "Выйти из ХСН?"
+      let notice = m.hosting ? "В сети \(m.online) чел. Чат будет недоступен до следующего запуска." : ""
+      if !confirm(title, m.withMediaWarning(notice)) { return .terminateCancel }
     }
     m.stop(false)
     return .terminateNow
@@ -169,7 +190,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
   func windowDidResignKey(_ notification: Notification) {
     m.socket?.send(.string(#"{"op":"open","room":""}"#)) { _ in }
   }
+  @objc nonisolated private func refreshCalendar(_ note: Notification) {
+    Task { @MainActor in
+      if ChatClock.refresh(force: true) { m.objectWillChange.send() }
+    }
+  }
   func applicationDidBecomeActive(_ notification: Notification) {
+    if ChatClock.refresh() { m.objectWillChange.send() }
     if m.page == "chat" {
       if m.status == "В сети" {
         m.emit("open")
@@ -179,7 +206,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotifi
       }
     }
   }
-  func applicationDidResignActive(_ notification: Notification) { m.emit("open") }
+  func applicationDidResignActive(_ notification: Notification) {
+    m.recording?.background()
+    m.emit("open")
+  }
 }
 extension Color {
   init(hex: String) {
@@ -239,20 +269,25 @@ struct Icon: View {
 }
 struct Big: View {
   @EnvironmentObject var m: Model
-  let title: String, outline: Bool, action: () -> Void
-  init(_ t: String, _ o: Bool = false, _ a: @escaping () -> Void) {
+  let title: String, outline: Bool, icon: String?, action: () -> Void
+  init(_ t: String, _ o: Bool = false, icon: String? = nil, _ a: @escaping () -> Void) {
     title = t
+    self.icon = icon
     outline = o
     action = a
   }
   var body: some View {
     Button(action: action) {
-      Text(title).font(.system(size: 15, weight: .semibold)).frame(
-        maxWidth: .infinity, minHeight: 44
-      )
+      HStack(spacing: 9) {
+        if let icon {
+          Image(systemName: icon).font(.system(size: 16, weight: .medium)).accessibilityHidden(true)
+        }
+        Text(title).font(.system(size: icon == nil ? 15 : 16, weight: .semibold))
+      }.frame(maxWidth: .infinity, minHeight: icon == nil ? 44 : 49)
       .foregroundStyle(outline ? Color.text : .onAccent).background(
         outline ? Color.clear : m.accent, in: Capsule()
-      ).overlay(Capsule().strokeBorder(outline ? Color.text : .clear, lineWidth: 1.5))
+      ).overlay(RoundedRectangle(cornerRadius: icon == nil ? 22 : 24.5, style: .circular)
+        .strokeBorder(outline ? Color.text : .clear, lineWidth: 1.5))
       .contentShape(Capsule())
     }
   }
@@ -280,8 +315,15 @@ struct Root: View {
       if m.page == "chat" { Workspace().disabled(!m.modal.isEmpty) }
       else {
         Login()
-          .modifier(ChatMotion(fx:MotionFX(kind:"aurora",speed:1,amount:4),enabled:m.page == "start"))
-          .background(m.page == "start" ? Color.graphite : Color.canvas)
+          .background {
+            if m.page == "start" {
+              RadialGradient(colors: [Color.canvas.opacity(0.73), Color.canvas.opacity(0.36), .clear],
+                center: .center, startRadius: 65, endRadius: 455)
+                .allowsHitTesting(false)
+            }
+          }
+          .modifier(ChatMotion(fx: MotionFX(kind: "aurora", speed: 1, amount: 4), enabled: m.page == "start"))
+          .background(Color.canvas)
       }
       if !m.modal.isEmpty {
         Color.black.opacity(0.55).ignoresSafeArea().onTapGesture { m.modal = "" }
@@ -311,98 +353,95 @@ struct Login: View {
   @State var name = ""
   @State var nick = ""
   @State var space = ""
-  @State var address = ""
   @State var link = false
   @State var recovery = ""
-  @State var assisted = false
   @State var useCode = false
+  private func discover(_ target: String, expectedNode: String?) {
+    link = JoinAddress(target)?.existing == true
+    recovery = ""
+    useCode = false
+    m.discover(target, expectedNode: expectedNode)
+  }
   var body: some View {
     GeometryReader { g in
+      let compact = g.size.height < 660 && m.page != "start"
       ScrollView {
-        VStack(spacing: 17) {
-          Logo(width: m.page == "create" ? 210 : 260).padding(.bottom, 10)
-          if ["start", "profile", "join"].contains(m.page) {
-            Label("Закрытый чат для своих", systemImage: "lock.fill")
+        VStack(spacing: compact ? 10 : 17) {
+          Logo(width: m.page == "start" ? 310 : compact ? 148 : m.page == "create" ? 168 : 225)
+            .padding(.bottom, m.page == "start" ? 9 : 0)
+          if ["start", "profile", "join"].contains(m.page) &&
+            (!compact || m.pendingMessageURL != nil) {
+            Label(m.page == "profile" && m.pendingMessageURL != nil ? "Сообщение для участников чата" : "Закрытый чат для своих", systemImage: "lock.fill")
               .font(.system(size: 12, weight: .medium)).foregroundStyle(m.accent)
               .padding(.horizontal, 12).padding(.vertical, 6).background(m.accent.opacity(0.1), in: Capsule())
           }
           if m.page == "start" {
-            Text("Вход в ХСН").font(.system(size: 34, weight: .bold)).padding(.bottom, 12)
-            Big(m.exists ? "Запустить пространство" : "Создать пространство") {
-              m.page = "create"
-              link = false
-              m.adapters = Adapter.all
+            Text("Вход в ХСН").font(.system(size: 35, weight: .bold)).padding(.bottom, 9)
+            VStack(spacing: 9) {
+              Big(m.exists ? "Запустить пространство" : "Создать пространство", icon: "desktopcomputer") {
+                m.refreshAdapters()
+                link = false
+                m.page = "create"
+              }
+              Text(m.exists ? "Открыть чаты, сохранённые на этом Mac" : "Чаты и файлы будут храниться на этом Mac")
+                .font(.system(size: 13)).foregroundStyle(Color.muted)
             }
             HStack(spacing: 14) {
               Color.muted.opacity(0.4).frame(height: 1)
               Text("или").foregroundStyle(Color.muted)
               Color.muted.opacity(0.4).frame(height: 1)
             }
-            Big("Подключиться", true) {
-              m.page = "join"
-              m.bonjour.browse()
+            VStack(spacing: 9) {
+              Big("Подключиться", true, icon: "qrcode") { m.page = "join" }
+              Text("По адресу, QR-коду или через поиск в сети")
+                .font(.system(size: 13)).foregroundStyle(Color.muted)
             }
           } else if m.page == "create" {
-            create
-          } else if m.page == "claim" {
-            Text(assisted ? "Вернуть доступ" : "Сверьте код").font(.title.bold())
-            Text(m.code).font(.system(size: 40, weight: .bold, design: .monospaced))
-            Text(
-              assisted ? "Лично покажите этот код организатору в течение трёх минут. Он введёт его на своём Mac. После входа остальные сеансы завершатся."
-                : link && recovery.isEmpty ? "Подтвердите привязку на своём устройстве в течение трёх минут"
-                : "Попросите организатора принять заявку в течение трёх минут"
-            ).multilineTextAlignment(.center).foregroundStyle(Color.muted)
-            if !link { Text("Хрен кто зайдёт без спроса.").font(.callout) }
+            HostSetup(space: $space, name: $name, nick: $nick)
+          } else if m.page == "claim", let request = m.challenge {
+            JoinChallengeView(request: request, link: link, personal: link && recovery.isEmpty)
           } else if m.page == "profile" {
-            Text(m.space).font(.title.bold())
-            profile
+            VStack(spacing: 5) {
+              Text(m.space).font(.title.bold()).lineLimit(2).multilineTextAlignment(.center)
+              Text(m.base).font(.callout).foregroundStyle(Color.muted).textSelection(.enabled)
+            }
+            profile.disabled(m.submittingJoin)
             if m.base.hasPrefix("http:") { warning }
             Big(link ? (useCode ? "Войти по коду" : "Запросить привязку") : "Продолжить") {
-              assisted = false
               m.join(name, nick, link, recovery)
-            }.disabled(useCode && recovery.isEmpty)
+            }.disabled(m.submittingJoin || (useCode && recovery.isEmpty))
             if link {
               Big("Восстановить через организатора", true) {
                 guard !nick.trimmingCharacters(in: .whitespaces).isEmpty else { m.hint("Введите прежний ник"); return }
-                assisted = true
                 recovery = ""
                 useCode = false
                 m.join("", nick, true, "", true)
-              }
+              }.disabled(m.submittingJoin)
               Button(useCode ? "У меня есть активное устройство" : "У меня есть сохранённый код") {
                 useCode.toggle()
                 recovery = ""
-              }.foregroundStyle(m.accent)
+              }.disabled(m.submittingJoin).foregroundStyle(m.accent)
             }
             Button(link ? "Новый участник" : "У меня есть профиль") {
               link.toggle()
               useCode = false
-              assisted = false
               recovery = ""
-            }.foregroundStyle(m.accent)
+            }.disabled(m.submittingJoin).foregroundStyle(m.accent)
           } else if !m.status.isEmpty {
             Text(m.status).font(.title.bold())
             Text(m.base)
             Big("Проверить соединение") { m.connect() }
           } else {
-            Text("Подключиться").font(.title.bold())
-            ForEach(m.bonjour.entries.keys.sorted(), id: \.self) { k in
-              Button {
-                m.discover(m.bonjour.entries[k] ?? "")
-              } label: {
-                Label(k, systemImage: "network").line()
-              }
-            }
-            TextField("Адрес или ссылка", text: $address).field().onSubmit { m.discover(address) }
-            Big("Продолжить") { m.discover(address) }
-            Text("Если Bonjour недоступен, вставьте ссылку организатора.").font(.system(size: 14))
-              .foregroundStyle(Color.muted)
+            NearbySpaces(compact: compact, connect: discover)
           }
-          if m.page != "start" {
-            Button("Назад") { m.stop(false) }.disabled(m.working).foregroundStyle(m.accent)
+          if m.page != "start" && m.page != "claim" {
+            Button("Назад") { m.stop(false) }.disabled(m.working || m.submittingJoin).foregroundStyle(m.accent)
           }
-          Text(m.page == "start" ? "Интернет лёг? Хрен с ним. Свои на связи." : "Остальное — хрен с ним.").foregroundStyle(Color.muted).padding(.top, 10)
-        }.frame(width: m.page == "create" ? 480 : 386).padding(.vertical, 32).frame(
+          if !compact {
+            Text(m.page == "start" ? "Интернет лёг? Хрен с ним. Свои на связи." : "Остальное — хрен с ним.")
+              .foregroundStyle(Color.muted).padding(.top, 10)
+          }
+        }.frame(width: m.page == "create" ? 480 : 386).padding(.vertical, compact ? 16 : 32).frame(
           maxWidth: .infinity
         ).frame(minHeight: g.size.height)
       }
@@ -414,7 +453,7 @@ struct Login: View {
       TextField("Ник", text: $nick).field()
       if link {
         if useCode {
-          SecureField("Сохранённый код восстановления", text: $recovery).field()
+          SecureField("Код восстановления", text: $recovery).field()
         } else {
           Text("Есть доступ к старому устройству? Подтвердите привязку на нём. Если доступа нет, запросите восстановление у организатора.")
             .font(.callout).foregroundStyle(Color.muted).multilineTextAlignment(.center)
@@ -427,47 +466,5 @@ struct Login: View {
       "Тестовая сеть · без шифрования\nДанные и сессии могут быть перехвачены. Используйте изолированную LAN и тестовые данные."
     ).multilineTextAlignment(.center).font(.system(size: 14)).foregroundStyle(Color.muted)
       .fixedSize(horizontal: false, vertical: true)
-  }
-  var create: some View {
-    Group {
-      if !m.exists {
-        TextField("Название пространства", text: $space).field()
-        profile
-      }
-      HStack {
-        Picker("Сеть", selection: $m.netID) { ForEach(m.adapters) { a in Text(a.label).tag(a.id) } }
-          .labelsHidden().frame(maxWidth: .infinity)
-        TextField("Порт", text: $m.port).field().frame(width: 92)
-        Icon("arrow.clockwise", "Обновить") {
-          m.adapters = Adapter.all
-          m.netID = m.adapters.first?.id ?? ""
-        }
-      }
-      if m.adapters.isEmpty {
-        Text("Подключите Wi-Fi или Ethernet с частным IPv4.").foregroundStyle(Color.danger)
-      }
-      Toggle("Разрешить тестовый HTTP в доверенной сети", isOn: $m.pilot).toggleStyle(.switch)
-      if m.pilot {
-        warning
-      } else {
-        TextField("Имя узла TLS", text: $m.domain).field()
-        HStack {
-          Button(m.cert.isEmpty ? "Сертификат PEM" : "Сертификат ✓") {
-            if let f = pick() { m.cert = f.path }
-          }
-          Spacer()
-          Button(m.keyPath.isEmpty ? "Закрытый ключ PEM" : "Ключ ✓") {
-            if let f = pick() { m.keyPath = f.path }
-          }
-        }.foregroundStyle(m.accent)
-      }
-      Toggle("Не давать Mac засыпать во время теста", isOn: $m.prevent).toggleStyle(.switch)
-      Big(m.exists ? "Запустить" : "Создать пространство") {
-        Task { await m.launch(name, nick, space) }
-      }.disabled(m.working)
-      Button("Проверить и восстановить копию отдельно") { m.backup(true) }.foregroundStyle(
-        Color.muted
-      ).font(.system(size: 14))
-    }
   }
 }

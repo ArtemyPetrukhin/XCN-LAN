@@ -6,12 +6,11 @@ private final class MotionClock {
   var target: CGPoint?
   private var point: CGPoint?
   private var influence = 0.0
-  private var last: TimeInterval?
+  let time = MotionTime()
   private var phase = 0.0
 
-  func step(_ now: TimeInterval, fx: MotionFX, dark: Bool) -> MotionFrame {
-    let dt = min(0.08, max(0, now - (last ?? now)))
-    last = now
+  func step(_ now: TimeInterval, fx: MotionFX, dark: Bool, paused: Bool) -> MotionFrame {
+    let dt = time.step(now, paused: paused)
     phase += dt * (fx.speed == 1 ? 0.56 : fx.speed == 3 ? 1.68 : 1)
     if let target, fx.interact {
       let alpha = 1 - exp(-9 * dt)
@@ -33,84 +32,71 @@ struct ChatMotion: ViewModifier {
   let fx: MotionFX
   var enabled = true
   var preview = false
+  var paused = false
   func body(content: Content) -> some View {
     let active = enabled && fx.kind != "none" && !reduced && m.prefs["motion"] as? Bool != false
     return
       content
       .background {
         if active {
-          MotionLayer(fx: fx, clock: clock, preview: preview)
+          MotionLayer(fx: fx, clock: clock, preview: preview, paused: paused)
             .allowsHitTesting(false).accessibilityHidden(true).clipped()
         }
       }
       .onContinuousHover { state in
-        guard active, fx.interact else { return }
+        guard active, !paused, fx.interact else { return }
         switch state {
         case .active(let location): clock.target = location
         case .ended: clock.target = nil
         }
       }
-      .onChange(of: active && fx.interact) { clock.target = nil }
-  }
-}
-
-// Window occlusion includes minimization, hiding the app and fully covering a window.
-// Keep the view out of hit testing even when positioned under selectable text.
-private struct WindowExposure: NSViewRepresentable {
-  @Binding var visible: Bool
-  final class Probe: NSView {
-    var callback: ((Bool) -> Void)?
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      let center = NotificationCenter.default
-      center.removeObserver(self)
-      if let window {
-        center.addObserver(
-          self, selector: #selector(updateVisibility),
-          name: NSWindow.didChangeOcclusionStateNotification, object: window)
-      }
-      updateVisibility()
-    }
-    @objc private func updateVisibility() {
-      DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
-        self.callback?(self.window?.occlusionState.contains(.visible) == true)
-      }
-    }
-  }
-  func makeNSView(context: Context) -> Probe {
-    let view = Probe()
-    view.callback = { if visible != $0 { visible = $0 } }
-    return view
-  }
-  func updateNSView(_ nsView: Probe, context: Context) {}
-  static func dismantleNSView(_ view: Probe, coordinator: ()) {
-    NotificationCenter.default.removeObserver(view)
-    view.callback = nil
+      .onChange(of: active && fx.interact && !paused) { clock.target = nil }
   }
 }
 
 private struct MotionLayer: View {
   @Environment(\.colorScheme) private var scheme
-  @State private var visible = false
+  @State private var exposure = MotionWindow()
+  #if QA
+    @EnvironmentObject private var model: Model
+  #endif
+  private var renderWindow: MotionWindow {
+    #if QA
+      // An offscreen AppKit snapshot has no visible key window. Use the
+      // existing test focus signal while exercising the real Canvas.
+      if let active = model.testWindowActive {
+        return MotionWindow(visible: active, focused: active, lowPower: exposure.lowPower)
+      }
+    #endif
+    return exposure
+  }
   let fx: MotionFX
   let clock: MotionClock
   let preview: Bool
+  let paused: Bool
   var body: some View {
-    let fps = ProcessInfo.processInfo.isLowPowerModeEnabled ? 15.0 : preview ? 20.0 : 24.0
+    let fps = exposure.lowPower ? 15.0 : preview ? 20.0 : 24.0
+    let freeze = paused || !renderWindow.running
     return ZStack {
-      WindowExposure(visible: $visible)
-      if visible {
-        TimelineView(.animation(minimumInterval: 1 / fps)) { timeline in
+      WindowExposure(state: $exposure)
+      if renderWindow.visible {
+        TimelineView(.animation(minimumInterval: 1 / fps, paused: freeze)) { timeline in
           let frame = clock.step(
-            timeline.date.timeIntervalSinceReferenceDate, fx: fx, dark: scheme == .dark)
+            timeline.date.timeIntervalSinceReferenceDate, fx: fx, dark: scheme == .dark, paused: freeze)
           Canvas(rendersAsynchronously: true) { context, size in
             frame.render(context, size)
           }
         }
       }
-    }.onDisappear { clock.target = nil }
+    }.onChange(of: freeze) { _, stopped in
+      if stopped {
+        clock.target = nil
+        clock.time.pause()
+      }
+    }.onDisappear {
+      clock.target = nil
+      clock.time.pause()
+    }
   }
 }
 
@@ -119,7 +105,8 @@ struct MotionSample: View {
   let kind: String
   var body: some View {
     LinearGradient(
-      colors: [Color(hex: "13292F"), Color(hex: "1E172E")], startPoint: .topLeading,
+      colors: kind == "wind" ? [Color(hex: "3D302D"), Color(hex: "1B2940")]
+        : [Color(hex: "13292F"), Color(hex: "1E172E")], startPoint: .topLeading,
       endPoint: .bottomTrailing
     )
     .overlay {
@@ -128,7 +115,7 @@ struct MotionSample: View {
           .white.opacity(0.78))
       } else {
         Canvas { context, size in
-          let poster = MotionFrame(fx: MotionFX(kind: kind, amount: 9), t: 1.8, dark: true)
+          let poster = MotionFrame(fx: MotionFX(kind: kind, amount: 9), t: 3.72, dark: true)
           poster.render(context, size)
         }
       }
@@ -165,6 +152,13 @@ private struct MotionFrame {
     guard size.width > 0, size.height > 0 else { return }
     var context = original
     let radius = min(166, max(67, min(size.width, size.height) * 0.31))
+    if fx.kind == "relief" || fx.kind == "wind" {
+      let field = AmbientField(
+        size: size, phase: (t / 32).truncatingRemainder(dividingBy: 1) * 2 * .pi,
+        amount: richness, dark: dark, cursor: cursor, power: influence)
+      field.draw(fx.kind, &context)
+      return
+    }
     if dark { context.blendMode = .screen }
     if let cursor {
       let color =
@@ -280,12 +274,21 @@ private struct MotionFrame {
         layer.opacity = gain * (0.24 + 0.095 * cos(f * 16 + phase))
         layer.stroke(path, with: shade, lineWidth: (i.isMultiple(of: 6) ? 1.5 : 0.8) * scale)
       } else {
-        // Nested translucent strokes approximate a soft light falloff without a full-window blur pass.
-        for n in 1...10 {
-          let spread = Double(n) / 10
-          layer.opacity = gain * (0.022 + 0.013 * (1 - spread))
-          layer.stroke(path, with: shade, lineWidth: (5 + spread * spread * 156) * scale)
+        // Accumulate only coverage. Repeated low-opacity color gradients
+        // visibly quantize the RGB channels on an 8-bit backing surface.
+        let drawArea = path.boundingRect.insetBy(dx: -83 * scale, dy: -83 * scale)
+        layer.clip(to: Path(drawArea))
+        layer.clipToLayer { mask in
+          let layers = scale > 1 ? 24 : 14
+          for n in 1...layers {
+            let distance = Double(n) / Double(layers)
+            mask.opacity = (0.16 + 0.59 * (1 - distance)) / Double(layers)
+            mask.stroke(path, with: .color(.white),
+              lineWidth: (3 + (0.25 * distance + 0.75 * distance * distance) * 158) * scale)
+          }
         }
+        layer.opacity = min(1, gain * 0.81)
+        layer.fill(Path(drawArea), with: shade)
       }
     }
     let center = CGPoint(x: w * (0.5 + 0.26 * sin(t * 0.31)), y: h * (0.43 + 0.19 * cos(t * 0.27)))

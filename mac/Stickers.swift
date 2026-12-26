@@ -134,20 +134,24 @@ struct ChatSymbols: View {
 struct RainView: View {
   @EnvironmentObject var m: Model
   @Environment(\.accessibilityReduceMotion) var reduce
-  @State var active = NSApp.isActive
+  @State private var exposure = MotionWindow()
+  @State private var clock = MotionTime()
   var value: String
   var body: some View {
-    TimelineView(
-      .animation(
-        minimumInterval: 1 / 24, paused: reduce || !active || m.prefs["motion"] as? Bool == false)
+    let paused = reduce || !exposure.running || m.prefs["motion"] as? Bool == false
+    return TimelineView(
+      .animation(minimumInterval: exposure.lowPower ? 1 / 15 : 1 / 24, paused: paused)
     ) { context in
+      let _ = clock.step(context.date.timeIntervalSinceReferenceDate, paused: paused)
+      let phase = clock.elapsed
       Canvas { c, size in
+        guard size.width > 0 else { return }
         for i in 0..<98 {
           let z = Double(i % 7) / 6
           let h = size.height + 40
           let x = (Double(i) * 19.241).truncatingRemainder(dividingBy: size.width)
           let y =
-            (context.date.timeIntervalSinceReferenceDate * (36 + 100 * z) + Double(i) * 91.2)
+            (phase * (36 + 100 * z) + Double(i) * 91.2)
             .truncatingRemainder(dividingBy: h) - 25
           var drop = Path()
           drop.move(to: CGPoint(x: x, y: y))
@@ -168,9 +172,8 @@ struct RainView: View {
       }
     }
     .clipShape(RoundedRectangle(cornerRadius: 16))
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification))
-    { _ in active = false }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
-    { _ in active = true }
+    .background { WindowExposure(state: $exposure).allowsHitTesting(false) }
+    .onChange(of: paused) { _, stopped in if stopped { clock.pause() } }
+    .onDisappear { clock.pause() }
   }
 }

@@ -608,53 +608,58 @@
   -webkit-backdrop-filter: blur(17px);
   backdrop-filter: blur(17px);
 }
-.dialog:not(.saved)[data-wallpaper] .messages :is(.date, .unread, .empty),
-.dialog:not(.saved)[data-wallpaper]
+[data-reading-surface]:not([data-wallpaper]) {
+  --glass: color-mix(in srgb, var(--sidebar) 92%, transparent);
+  --controlGlass: var(--sidebar);
+  --reading-blur: none;
+}
+.dialog:not(.saved)[data-reading-surface] .messages :is(.date, .unread, .empty),
+.dialog:not(.saved)[data-reading-surface]
   article:not(.own)
   > .content:not(:has(.withSticker, .withDesign, .withPoll, .withTasks)),
-.dialog:not(.saved)[data-wallpaper]
+.dialog:not(.saved)[data-reading-surface]
   .content:has(.withSticker, .withDesign, .withPoll, .withTasks)
   > .sender,
-.dialog:not(.saved)[data-wallpaper] .withSticker > .time,
-.designPreview[data-wallpaper] .sampleIncoming {
+.dialog:not(.saved)[data-reading-surface] .withSticker > .time,
+.designPreview[data-reading-surface] .sampleIncoming {
   background-color: var(--glass);
   border-radius: var(--corners);
-  -webkit-backdrop-filter: blur(9px);
-  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: var(--reading-blur, blur(9px));
+  backdrop-filter: var(--reading-blur, blur(9px));
 }
-.dialog:not(.saved)[data-wallpaper]
+.dialog:not(.saved)[data-reading-surface]
   article:not(.own)
   > .content:not(:has(.withSticker, .withDesign, .withPoll, .withTasks)) {
   padding: 8px 12px;
 }
-.dialog:not(.saved)[data-wallpaper] article.mentioned > .content {
+.dialog:not(.saved)[data-reading-surface] article.mentioned > .content {
   border-top-left-radius: 4px;
   border-bottom-left-radius: 4px;
 }
-.dialog:not(.saved)[data-wallpaper]
+.dialog:not(.saved)[data-reading-surface]
   .content:has(.withSticker, .withDesign, .withPoll, .withTasks)
   > .sender,
-.dialog:not(.saved)[data-wallpaper] .messages :is(.date, .unread) {
+.dialog:not(.saved)[data-reading-surface] .messages :is(.date, .unread) {
   width: fit-content;
   padding: 5px 10px;
 }
-.dialog:not(.saved)[data-wallpaper] .messages .empty {
+.dialog:not(.saved)[data-reading-surface] .messages .empty {
   width: fit-content;
   max-width: 95%;
   height: auto;
   margin: 9vh auto;
 }
-.dialog:not(.saved)[data-wallpaper] .withSticker > .time {
+.dialog:not(.saved)[data-reading-surface] .withSticker > .time {
   width: fit-content;
   padding: 3px 7px;
 }
-.dialog:not(.saved)[data-wallpaper] .own .withSticker > .time {
+.dialog:not(.saved)[data-reading-surface] .own .withSticker > .time {
   margin-left: auto;
 }
-.dialog:not(.saved)[data-wallpaper] .msgmenu .icon {
+.dialog:not(.saved)[data-reading-surface] .msgmenu .icon {
   background: var(--controlGlass);
 }
-.designPreview[data-wallpaper] .sampleIncoming {
+.designPreview[data-reading-surface] .sampleIncoming {
   align-self: flex-start;
   padding: 6px 10px;
   max-width: 100%;
@@ -778,7 +783,7 @@
 }
 .motionChoices {
   display: grid;
-  grid-template-columns: 0.81fr 1.39fr 1.04fr 0.88fr 0.88fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 .motionChoices button {
@@ -815,17 +820,6 @@
   background: var(--accent);
   color: var(--onAccent);
   stroke-width: 2.6;
-}
-[data-effect="none"] {
-  background:
-    linear-gradient(
-      146deg,
-      transparent 48.9%,
-      var(--secondary) 49%,
-      var(--secondary) 51%,
-      transparent 51.1%
-    ),
-    var(--surface);
 }
 [data-effect="fireflies"] {
   background:
@@ -917,4 +911,63 @@
   .motionChoices button {
     font-size: 11px;
   }
+}
+
+.motionTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0;
+}
+.motionTitle .sectionLabel { margin: 0; }
+.motionTitle button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 34px;
+  padding: 4px 12px;
+  color: var(--secondary);
+  border-radius: 20px;
+  font-size: 13px;
+  background: var(--surface);
+}
+.motionTitle button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+[data-effect="relief"], [data-effect="wind"], .designPresets .fieldPreset .presetArt {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  background: linear-gradient(135deg,#163845,#101d2b 52%,#1d2442);
+}
+[data-effect="wind"], .designPresets .fieldPreset [data-motion-fx="wind"] {
+  background: linear-gradient(146deg,#3d302d,#1d1b24 52%,#1b2940);
+}
+.fieldPoster {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.designPresets .fieldPreset .presetArt span {
+  width: 100%;
+  text-align: left;
+  background: linear-gradient(transparent, #070c1ed9);
+}
+.designer .backgrounds.baseColors {
+  display: grid;
+  grid-template-columns: 1.34fr 1.08fr 1fr .83fr .94fr;
+}
+.designer .backgrounds.baseColors button {
+  width: auto;
+  min-width: 0;
+  overflow-wrap: normal;
+}
+@media (max-width: 365px) {
+  .designer .backgrounds.baseColors { gap: 3px; }
+  .motionTitle button { min-height: 38px; }
 }

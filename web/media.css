@@ -12,9 +12,6 @@
   user-select: none;
   cursor: default;
 }
-.voiceCard audio[hidden] {
-  display: none;
-}
 .playVoice,
 .voiceDownload,
 .voiceSpeed {
@@ -122,10 +119,10 @@
   border-bottom: var(--edge);
 }
 .miniVoice {
-  width: min(100%, 510px);
+  width: min(100%, 610px);
   background: none;
   padding-block: 3px;
-  gap: 12px;
+  gap: 10px;
 }
 .miniVoice .playVoice {
   width: 32px;
@@ -135,7 +132,90 @@
   height: 21px;
 }
 .miniVoice .voiceSeek i {
-  max-height: 17px;
+  max-height: 15px;
+}
+.miniVoice .voiceCenter {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.miniVoice .voiceSeek input[type="range"] {
+  inset: 0;
+  height: 100%;
+}
+.miniVoice .voiceInfo {
+  margin: 0;
+  height: 24px;
+  gap: 6px;
+  display: flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.voiceSource {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 100%;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.voiceSource span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.voiceSource svg {
+  flex: none;
+}
+.voiceSkip {
+  display: grid;
+  place-items: center;
+  position: relative;
+  font: 700 9px system-ui;
+  width: 32px;
+  height: 38px;
+  flex: none;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.voiceSkip span {
+  position: absolute;
+  top: 13px;
+}
+.miniVoice .voiceDownload {
+  width: 32px;
+}
+@media (hover: hover) {
+  .voiceSource:enabled:hover,
+  .voiceSkip:hover {
+    color: var(--accent);
+  }
+}
+@media (max-width: 530px) {
+  .miniVoice {
+    gap: 4px;
+    padding-inline: 7px;
+  }
+  .voiceSource {
+    font-size: 11px;
+  }
+  .voiceSkip {
+    width: 30px;
+  }
+  .miniVoice .voiceDownload {
+    width: 30px;
+  }
+  .miniVoice .voiceInfo > span {
+    font-size: 10px;
+  }
+}
+@media (max-width: 360px) {
+  .voiceSource .voiceSourceRoom {
+    display: none;
+  }
 }
 .miniVoice .voiceProgress:after {
   top: 7px;
@@ -287,10 +367,7 @@ dialog.photoViewer {
   }
   .miniVoice {
     width: 100%;
-    padding-inline: 12px;
-    gap: 10px;
   }
-  .miniVoice .voiceInfo small,
   .mediaRows .voiceInfo small {
     display: block;
   }

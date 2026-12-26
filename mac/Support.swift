@@ -64,14 +64,37 @@ struct Adapter: Identifiable {
   }
 }
 final class Bonjour: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
-  private let browser = NetServiceBrowser()
+  private var browser: NetServiceBrowser?
   private var list: [NetService] = []
-  var entries: [String: String] = [:]
+  private(set) var entries: [String: String] = [:]
+  private(set) var nodes: [String: String] = [:]
+  private(set) var unavailable = false
   var changed: (() -> Void)?
   var published: NetService?
   func browse() {
-    browser.delegate = self
-    browser.searchForServices(ofType: "_xcnchat._tcp.", inDomain: "local.")
+    stopBrowsing()
+    let search = NetServiceBrowser()
+    browser = search
+    unavailable = false
+    search.delegate = self
+    search.searchForServices(ofType: "_xcnchat._tcp.", inDomain: "local.")
+    changed?()
+  }
+  func stopBrowsing() {
+    browser?.delegate = nil
+    browser?.stop()
+    browser = nil
+    list.forEach { $0.delegate = nil; $0.stop() }
+    list.removeAll()
+    entries.removeAll()
+    nodes.removeAll()
+    unavailable = false
+  }
+  func netServiceBrowser(_ b: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+    guard b === browser else { return }
+    stopBrowsing()
+    unavailable = true
+    changed?()
   }
   func publish(_ name: String, _ port: Int, _ node: String, _ url: String) {
     published?.stop()
@@ -85,19 +108,34 @@ final class Bonjour: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     published = service
   }
   func netServiceBrowser(_ b: NetServiceBrowser, didFind s: NetService, moreComing: Bool) {
+    guard b === browser else { return }
     list.append(s)
     s.delegate = self
     s.resolve(withTimeout: 6)
   }
   func netServiceBrowser(_ b: NetServiceBrowser, didRemove s: NetService, moreComing: Bool) {
-    list.removeAll { $0.name == s.name }
+    guard b === browser else { return }
+    list.removeAll { service in
+      guard service.name == s.name else { return false }
+      service.delegate = nil
+      service.stop()
+      return true
+    }
+    nodes.removeValue(forKey: s.name)
     entries.removeValue(forKey: s.name)
     changed?()
   }
   func netServiceDidResolveAddress(_ s: NetService) {
-    guard let data = s.txtRecordData(), let u = NetService.dictionary(fromTXTRecord: data)["url"],
-      let str = String(data: u, encoding: .utf8)
-    else { return }
+    guard list.contains(where: { $0 === s }), let data = s.txtRecordData() else { return }
+    let record = NetService.dictionary(fromTXTRecord: data)
+    guard let value = record["url"], let str = String(data: value, encoding: .utf8),
+      let target = JoinAddress(str, fromCode: true), !target.existing else { return }
+    if let raw = record["node"], let id = String(data: raw, encoding: .utf8),
+      UUID(uuidString: id) != nil {
+      nodes[s.name] = id
+    } else {
+      nodes.removeValue(forKey: s.name)
+    }
     entries[s.name] = str
     changed?()
   }

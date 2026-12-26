@@ -13,9 +13,8 @@ struct Discussion {
   var anchor = 0
   var pending: [Obj] = []
   var parentReply: Obj = [:]
-  var parentEdit: Obj = [:]
-  var parentText = ""
   var parentQuote = ""
+  var restoreSearch: ConversationSearch.Bookmark?
 
   mutating func merge(_ changes: [Obj]) {
     var byID = Dictionary(uniqueKeysWithValues: comments.map { ($0.seq, $0) })
@@ -40,28 +39,28 @@ extension Model {
   var draftKey: String { inDiscussion ? room + "#thread-" + String(discussion.seq) : room }
   var timeline: [Obj] { inDiscussion ? discussion.comments : history(room) }
 
-  func openDiscussion(_ item: Obj) {
+  func openDiscussion(_ item: Obj, located: Bool = false) {
     guard !saved, item.s("room") == room else { return }
     let isComment = item.i("thread") > 0
     let seq = isComment ? item.i("thread") : item.seq
     guard seq > 0 else { return }
-    let root = isComment ? messages.first { $0.seq == seq } ?? [:] : item
-    var next = Discussion(seq: seq, root: root, target: isComment ? item.seq : 0)
+    let root = isComment ? book.message(seq) ?? [:] : item
+    if !located { stopJump() }
+    var next = Discussion(seq: seq, root: root, target: isComment && !located ? item.seq : 0)
     next.parentReply = reply
-    next.parentEdit = edit
-    next.parentText = editText
     next.parentQuote = quoteText
     discussion = next
     resetDiscussionUI()
-    cancelAction()
+    reply = [:]
+    quoteText = ""
+    composerFocus += 1
     fetchDiscussion()
   }
 
   func closeDiscussion() {
     guard inDiscussion else { return }
+    stopJump()
     reply = discussion.parentReply
-    edit = discussion.parentEdit
-    editText = discussion.parentText
     quoteText = discussion.parentQuote
     let main = history(room)
     // Returning to the latest post uses the transcript's native bottom anchor.
@@ -72,6 +71,7 @@ extension Model {
   }
 
   private func resetDiscussionUI() {
+    cancelVoice()
     menuSeq = 0
     hoveredSeq = 0
     searchThread = false
@@ -144,6 +144,9 @@ extension Model {
 
   func messageContext() -> Obj {
     var data = Obj()
+    if saved && !collection.isEmpty, let key = collectionKeys[collection] {
+      data["collectionKey"] = key
+    }
     if inDiscussion { data["thread"] = discussion.seq }
     if reply.seq > 0 {
       data["reply"] = reply.seq
@@ -193,6 +196,10 @@ struct DiscussionHeader: View {
           Text(m.title(m.current)).font(.system(size: 12)).foregroundStyle(Color.muted).lineLimit(1)
         }
         Spacer()
+        Icon("magnifyingglass", "Найти в ветке  ⌘F") {
+          if m.jump != nil { m.stopJump(); m.searchThread = true }
+          else { m.searchThread.toggle() }
+        }
         if !source.isEmpty {
           Text(commentCount(source.i("comments"))).font(.system(size: 12, weight: .medium))
             .foregroundStyle(m.accent).padding(.horizontal, 10).padding(.vertical, 5)
@@ -205,9 +212,12 @@ struct DiscussionHeader: View {
           VStack(alignment: .leading, spacing: 4) {
             HStack {
               Text(m.user(source.s("uid")).s("name")).fontWeight(.semibold).lineLimit(1)
-              Text(clockText(source)).foregroundStyle(Color.muted).font(.system(size: 11))
+              Text(ChatClock.shared.stamp(source).compact).foregroundStyle(Color.muted).font(.system(size: 11))
             }
             Text(source.preview).lineLimit(3).textSelection(.enabled)
+            if MessageExcerpt.needsReading(source.s("text")) {
+              ReadInFull(item: source)
+            }
           }
           Spacer(minLength: 0)
           Icon("arrowshape.turn.up.left", "Ответить на исходное сообщение") { m.respond(source) }
@@ -227,8 +237,10 @@ struct DiscussionLink: View {
   let item: Obj
   var body: some View {
     let count = item.i("comments")
-    let hasNew = m.messages.contains {
-      $0.s("room") == m.room && $0.i("thread") == item.seq && $0.seq > m.current.i("seen")
+    let hasNew = m.splitReads
+      ? m.current.obj("discussions").obj(String(item.seq)).i("count") > 0
+      : m.entries(m.room).contains {
+      $0.i("thread") == item.seq && $0.seq > m.current.i("seen")
         && !$0.b("deleted") && $0.s("uid") != m.me
     }
     return Button {
@@ -250,8 +262,10 @@ struct UnreadDiscussion: View {
   @EnvironmentObject var m: Model
   var body: some View {
     let seen = m.current.i("seen")
-    if let comment = m.messages.first(where: {
-      $0.s("room") == m.room && $0.i("thread") > 0 && !$0.b("deleted") && $0.s("uid") != m.me
+    if m.splitReads && m.canJump {
+      ThreadInbox()
+    } else if let comment = m.entries(m.room).first(where: {
+      $0.i("thread") > 0 && !$0.b("deleted") && $0.s("uid") != m.me
         && $0.seq > seen
     }) {
       Button {
@@ -275,7 +289,9 @@ struct DiscussionSearchHit: View {
   let item: Obj
   var body: some View {
     Button {
-      m.openDiscussion(item)
+      if m.canJump {
+        m.openMessage(item.seq, source: .discussion, phrase: m.conversationSearch?.query ?? "")
+      } else { m.openDiscussion(item) }
     } label: {
       HStack(spacing: 10) {
         Avatar(uid: item.s("uid"), size: 30)

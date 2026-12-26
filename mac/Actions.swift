@@ -59,13 +59,14 @@ struct MessageMenu: View {
   @EnvironmentObject var m: Model
   @State var expanded = false
   let item: Obj
+  let availableHeight: CGFloat
   func run(_ name: String, _ extra: Obj = [:]) {
     m.menuSeq = 0
     var data: Obj = ["room": m.room, "seq": item.seq]
     data.merge(extra) { _, v in v }
     m.action(name, data) { _ in if name == "save" { m.hint("Добавлено в избранное") } }
   }
-  var body: some View {
+  private var entries: some View {
     VStack(spacing: 2) {
       if !m.readOnly {
         HStack(spacing: 3) {
@@ -84,7 +85,7 @@ struct MessageMenu: View {
             ) {
               ForEach(quickEmoji.dropFirst(6), id: \.self) { v in emoji(v) }
             }
-          }.frame(height: 88)
+          }.frame(height: availableHeight < 560 ? 70 : 106)
         }
         Color.divider.frame(height: 1).padding(.vertical, 4).padding(.horizontal, 6)
         ActionLine("arrowshape.turn.up.left", "Ответить", "⌘R") { m.respond(item) }
@@ -96,16 +97,30 @@ struct MessageMenu: View {
         }
       }
       if !m.readOnly && item.s("uid") == m.me && item.editable {
-        ActionLine("pencil", item["tasks"] == nil ? "Изменить" : "Изменить название", "⌘E") { m.respond(item, editMode: true) }
+        ActionLine("pencil", item.editLabel, "⌘E") { m.respond(item, editMode: true) }
+      }
+      if m.state.i("forwardAPI") > 0 {
+        ActionLine("arrowshape.turn.up.right", "Переслать", "⇧⌘F") { m.beginForward([item]) }
       }
       ActionLine("doc.on.doc", "Копировать") {
         copyText(item.preview)
         m.menuSeq = 0
       }
+      if m.addressForMessage(item) != nil {
+        ActionLine("link", "Скопировать ссылку") { m.copyMessageAddress(item) }
+      }
       if !item.s("file").isEmpty {
         ActionLine("arrow.down.circle", "Скачать") {
           m.menuSeq = 0
           m.download(item)
+        }
+      }
+      if !m.saved && m.state.i("laterAPI") > 0 && item.seq > 0 {
+        let r = m.current
+        let same = r.laterMark.seq == item.seq
+        let name = same ? "Снять отметку" : r["later"] == nil ? "Вернуться позже" : "Перенести отметку"
+        ActionLine(same ? "flag.slash" : "flag", name) {
+          m.changeLater(r, seq: same ? 0 : item.seq)
         }
       }
       if !m.saved {
@@ -115,17 +130,18 @@ struct MessageMenu: View {
       } else {
         Menu("В подборку") {
           ForEach([""] + m.collections, id: \.self) { x in
-            Button(x.isEmpty ? "Без подборки" : x) { run("collection", ["collection": x]) }
+            Button(x.isEmpty ? "Без подборки" : x) { run("collection", m.collectionMove(item, to: x)) }
           }
           Button("Новая подборка…") {
-            m.menuSeq = 0
-            m.modal = "collection"
+            m.editCollection(item: item)
           }
         }.menuStyle(.borderlessButton).padding(.horizontal, 12).frame(height: 34)
       }
-      if !m.readOnly && (m.current.s("kind") != "group" || m.current.s("role") == "admin") {
+      if (!m.readOnly || item.b("pin"))
+        && (m.current.s("kind") != "group" || m.current.s("role") == "admin")
+      {
         ActionLine(item.b("pin") ? "pin.slash" : "pin", item.b("pin") ? "Открепить" : "Закрепить") {
-          run("pin")
+          run("pin", ["value": !item.b("pin")])
         }
       }
       if !m.readOnly && item.s("uid") == m.me {
@@ -140,7 +156,16 @@ struct MessageMenu: View {
           }
         }
       }
-    }.padding(7).frame(width: 258).background(Color.sidebar, in: RoundedRectangle(cornerRadius: 17))
+    }
+  }
+  var body: some View {
+    // At minimum window height an expanded picker or file row may otherwise
+    // push the last action past the bottom of the window.
+    ViewThatFits(in: .vertical) {
+      entries.fixedSize(horizontal: false, vertical: true)
+      ScrollView { entries }
+    }
+    .padding(7).frame(width: 258).background(Color.sidebar, in: RoundedRectangle(cornerRadius: 17))
       .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(Color.text.opacity(0.12)) }
       .compositingGroup().shadow(color: .black.opacity(0.35), radius: 21, y: 8)
   }
@@ -167,12 +192,13 @@ struct MessageActionsOverlay: ViewModifier {
           let x = own ? rect.minX - 145 : rect.maxX + 145
           let y = max(height / 2 + 9, min(g.size.height - height / 2 - 9, rect.midY))
           Color.black.opacity(0.055).contentShape(Rectangle()).onTapGesture { m.menuSeq = 0 }
-          MessageMenu(item: item).id(item.seq)
+          MessageMenu(item: item, availableHeight: g.size.height - 18).id(item.seq)
             .background {
               GeometryReader { inner in
                 Color.clear.onChange(of: inner.size.height, initial: true) { _, h in height = h }
               }
             }
+            .padding(.vertical, 9)
             .position(x: max(140, min(g.size.width - 140, x)), y: y)
         }
       }

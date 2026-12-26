@@ -367,6 +367,19 @@ p {
   flex: 1;
   opacity: 0.45;
 }
+.login .joinClock {
+  display: inline-flex;
+  align-self: center;
+  align-items: center;
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  border-radius: 24px;
+  padding: 6px 12px;
+}
 .code {
   font-size: 34px;
   letter-spacing: 5px;
@@ -738,10 +751,16 @@ blockquote {
   margin: 0 18px;
   gap: 7px;
 }
-.down {
+.jumpDock {
+  position: relative;
+  height: 0;
+  flex: none;
+  align-self: stretch;
+}
+.jumpDock .down {
   position: absolute;
   right: 18px;
-  bottom: 92px;
+  bottom: 12px;
   background: var(--selected);
   z-index: 1;
 }
@@ -764,20 +783,20 @@ footer {
 .compose textarea {
   resize: none;
   border-radius: 0;
-  line-height: 24px;
-  padding: 10px 0;
+  font-size: max(16px, var(--size));
+  line-height: max(24px, 1.45em);
+  /* Keep the scrolling viewport on whole lines. Padding inside the
+     textarea exposes part of the previous line at the rounded edge. */
+  padding: 0;
+  margin-block: 10px;
 }
-.bar,
-.pending {
+@media (max-width: 480px) {
+  .compose textarea::placeholder {font-size:16px}
+}
+.bar {
   background: var(--surface);
   padding: 4px 14px;
   justify-content: space-between;
-}
-.pending {
-  display: block;
-  margin: 6px 0 0 auto;
-  color: var(--secondary);
-  border-radius: 14px;
 }
 .waves {
   position: relative;
@@ -931,6 +950,23 @@ footer {
 .saved .chips {
   margin: 0 20px;
 }
+.savedFilters .savedPin {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.savedFilters .savedPin:not(.chosen) svg {
+  color: var(--accent);
+}
+@media (max-width: 365px) {
+  .saved .savedFilters {
+    margin-inline: 8px;
+  }
+  .saved .savedFilters button {
+    padding-inline: 7px;
+  }
+}
 .saved .sender {
   color: inherit !important;
 }
@@ -1005,6 +1041,45 @@ footer {
 .notice button {
   color: var(--accent);
   padding: 7px;
+}
+.notice.connectionBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 50px;
+  text-align: left;
+  padding: 3px 12px;
+  background: var(--sidebar);
+  border-bottom: var(--edge);
+}
+.connectionBar > svg { color: var(--secondary); }
+.connectionBar strong { font-size: 13px; }
+.connectionBar small {
+  display: block;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+.connectionBar small.queueBadge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  background: var(--surface);
+  border-radius: 9px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.connectionBar button {
+  font-size: 13px;
+  font-weight: 630;
+  white-space: nowrap;
+  min-height: 44px;
+  flex: none;
+}
+@media (max-width: 520px) {
+  .notice.connectionBar { gap: 8px; padding-inline: 10px; }
+  .connectionBar > div { flex: 1; }
 }
 [data-theme="light"] .sender {
   color: var(--accent) !important;
@@ -1195,3 +1270,31 @@ footer {
 
 .login {position:relative; isolation:isolate}
 .login > .liveWallpaper {position:absolute; inset:0; z-index:-1; overflow:hidden;pointer-events:none}
+
+/* Use the visible login area, including a reduced iOS visual viewport. */
+.login {
+  container: login-space / size;
+  padding-block: clamp(12px, 3dvh, 26px);
+}
+@container login-space (max-height: 678px) {
+  .login form { gap: 10px }
+  .login .logo { width: min(184px,70%); margin: 0 auto 4px }
+  .login h1 { font-size: 25px; margin: 0 0 4px }
+  .login label, .login button { min-height: 46px; margin-top: 0 }
+  .login .switchMethod { min-height: 44px; margin: -4px 0 }
+  .login p:not(.linkHelp) { margin: 5px 0 }
+}
+@container login-space (max-height: 564px) {
+  .login form { gap: 8px }
+  .login .logo { width: min(156px,65%); margin-bottom: 3px }
+  .login .privateSpace { font-size: 12px; padding: 5px 9px }
+  .login h1 { font-size: 23px; margin: 2px 0 4px }
+  .login .linkHelp { font-size: 13px; line-height: 1.35 }
+  .login .switchMethod { margin: -3px 0; padding-block: 5px }
+  .login label, .login button { min-height: 44px }
+}
+@container login-space (max-height: 380px) {
+  .login .logo { width: 116px; margin-bottom: 1px }
+  .login h1 { font-size: 21px; margin: 1px 0 }
+  .login .privateSpace { display: none }
+}

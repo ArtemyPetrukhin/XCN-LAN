@@ -8,15 +8,6 @@ func tintFor(_ uid: String) -> Color {
   let index = uid.utf16.reduce(0) { ($0 + Int($1)) % colors.count }
   return Color.themed(colors[index], light[index])
 }
-func clockText(_ item: Obj) -> String {
-  let f = ISO8601DateFormatter()
-  f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-  guard let t = f.date(from: item.s("time")) ?? ISO8601DateFormatter().date(from: item.s("time"))
-  else { return "" }
-  let d = DateFormatter()
-  d.dateFormat = Calendar.current.isDateInToday(t) ? "HH:mm" : "dd.MM"
-  return d.string(from: t)
-}
 struct Avatar: View {
   @EnvironmentObject var m: Model
   var uid: String
@@ -24,9 +15,7 @@ struct Avatar: View {
   var body: some View {
     let u = m.user(uid)
     Group {
-      if let s = u.s("avatar").components(separatedBy: ",").last, let d = Data(base64Encoded: s),
-        let i = NSImage(data: d)
-      {
+      if let i = m.profileImage(u) {
         Image(nsImage: i).resizable().scaledToFill()
       } else {
         ZStack {
@@ -52,7 +41,9 @@ struct GroupAvatar: View {
   var body: some View {
     let ids = room.list("people").map { $0.s("uid") }.filter { $0 != m.me }
     ZStack {
-      if room.s("kind") == "group" && !ids.isEmpty {
+      if room.s("kind") == "group" && !room.s("tone").isEmpty {
+        GroupBadge(room: room, size: size)
+      } else if room.s("kind") == "group" && !ids.isEmpty {
         ForEach(Array((ids + [m.me]).prefix(3).enumerated()), id: \.offset) { i, u in
           Avatar(uid: u, size: size * 0.64).overlay(Circle().stroke(Color.sidebar, lineWidth: 2))
             .offset(
@@ -61,10 +52,35 @@ struct GroupAvatar: View {
         }
       } else {
         Avatar(uid: ids.first ?? m.me, size: size).overlay(alignment: .bottomTrailing) {
-          if room.s("kind") == "direct" && m.other(room).b("online") { OnlineDot() }
+          if room.s("kind") == "direct" && m.isOnline(m.other(room)) { OnlineDot() }
         }
       }
     }.frame(width: size, height: size)
+  }
+}
+private struct ConnectionBar: View {
+  @EnvironmentObject var m: Model
+  var body: some View {
+    let pending = m.queue.filter { $0.s("error").isEmpty }.count
+    let connecting = m.status == "Подключаемся…"
+    HStack(spacing: 12) {
+      Image(systemName: connecting ? "arrow.triangle.2.circlepath" : "wifi.slash")
+        .foregroundStyle(Color.muted)
+        .help(m.connectionDetail)
+      Text(m.status).font(.system(size: 13, weight: .semibold))
+      if pending > 0 {
+        Text("В очереди \(pending)").foregroundStyle(Color.muted)
+      }
+      if let next = m.retryAt {
+        TimelineView(.periodic(from: .now, by: 0.5)) { time in
+          let seconds = max(1, Int(ceil(next.timeIntervalSince(time.date))))
+          Text("Повтор через \(seconds) с").monospacedDigit().foregroundStyle(Color.muted)
+        }
+      }
+      Button("Повторить") { m.connect() }
+        .foregroundStyle(m.accent).fontWeight(.semibold).disabled(connecting)
+    }.font(.system(size: 13)).frame(maxWidth: .infinity, minHeight: 42)
+      .background(Color.sidebar).overlay(alignment: .bottom) { Color.divider.frame(height: 1) }
   }
 }
 struct Workspace: View {
@@ -73,15 +89,17 @@ struct Workspace: View {
   @State var dragStart: CGFloat?
   var body: some View {
     VStack(spacing: 0) {
-      if m.status != "В сети" {
-        HStack {
-          Text(m.status)
-          Button("Повторить") { m.connect() }.foregroundStyle(m.accent)
-        }.padding(8)
-      }
+      if m.status != "В сети" { ConnectionBar() }
+      PlaybackBar()
       if let q = m.state.list("tickets").first {
         if q.b("assisted") {
           ReturnAccess(ticket: q).id(q.id)
+        } else if m.pendingLink?.id == q.id {
+          HStack(spacing: 16) {
+            Label("Запрос на вход в ваш профиль", systemImage: "laptopcomputer.and.iphone")
+            Button("Сверить код") { m.modal = "inviteDevice" }
+              .foregroundStyle(m.accent).disabled(!m.connected)
+          }.padding(12).frame(maxWidth: .infinity).background(Color.surface)
         } else {
         HStack {
           Label(
@@ -120,7 +138,7 @@ struct Workspace: View {
               VStack(spacing: 15) {
                 Logo(width: 148).padding(.bottom, 8)
                 Text(m.space).font(.system(size: 24, weight: .bold))
-                Text("В сети · \(m.online)").foregroundStyle(Color.muted).padding(.bottom, 10)
+                Text(m.connected ? "В сети · \(m.online)" : m.status).foregroundStyle(Color.muted).padding(.bottom, 10)
                 Big("Написать лично") { m.modal = "new" }
                 Big("Создать группу", true) { m.modal = "group" }
                 Button {
@@ -139,6 +157,7 @@ struct Workspace: View {
   }
 }
 struct Sidebar: View {
+  @StateObject private var global = GlobalSearch()
   @EnvironmentObject var m: Model
   @FocusState var focused: Bool
   let tabs = ["Чаты", "Избранное", "Папки", "Настройки"],
@@ -178,18 +197,18 @@ struct Sidebar: View {
     }
   }
   var chats: some View {
-    VStack(spacing: 6) {
+    let query = global.query(m)
+    let chats = query.chats ? m.visible : []
+    let people = m.search.isEmpty || !query.people ? [] : m.people(m.search)
+    let matches = global.request == query ? global.hits : []
+    let showMessages = query.active && (!matches.isEmpty || query.scope == .messages || global.loading
+      || !global.failure.isEmpty || global.newer || chats.isEmpty && people.isEmpty)
+    return VStack(spacing: 6) {
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(Color.muted)
         TextField("Чаты, люди, сообщения", text: $m.search).focused($focused).textFieldStyle(.plain)
-          .onChange(of: focused) { _, value in m.finding = value }
-          .onSubmit {
-            if !m.search.isEmpty, let person = m.people(m.search).first {
-              m.startChat([person.id])
-            } else if let chat = m.visible.first {
-              m.openChat(chat.id)
-            }
-          }
+          .onChange(of: focused, initial: true) { _, value in m.finding = value }
+          .onSubmit { global.submit(m) }
         if !m.search.isEmpty {
           Button {
             m.search = ""
@@ -205,17 +224,21 @@ struct Sidebar: View {
       .overlay {
         RoundedRectangle(cornerRadius: 11).strokeBorder(focused ? m.accent.opacity(0.62) : .clear)
       }.padding(.horizontal, 14)
-      .onChange(of: m.focusSearch, initial: true) { _, v in
-        if v {
-          focused = true
-          m.focusSearch = false
-        }
+      .task(id: m.focusSearch) {
+        guard m.focusSearch else { return }
+        // When switching away from Saved the search field is being mounted.
+        // Let AppKit install its field editor before handing it the shortcut.
+        await Task.yield()
+        guard !Task.isCancelled, m.focusSearch, m.tab == 0 else { return }
+        if focused { m.finding = true }
+        focused = true
+        m.focusSearch = false
       }
       if m.search.isEmpty {
         HStack(spacing: 2) {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-              ForEach(m.folders, id: \.id) { f in
+              ForEach(m.chatTabs, id: \.id) { f in
                 Button(f.s("title")) {
                   withAnimation(.easeOut(duration: 0.16)) {
                     m.folder = f.id
@@ -231,32 +254,81 @@ struct Sidebar: View {
           }
           Icon("folder", "Папки") { m.navigate(2) }
         }.padding(.leading, 16).padding(.trailing, 10).frame(height: 40)
+      } else if !query.term.isEmpty {
+        GlobalScopes(find: global)
       }
-      let chats = m.visible
-      let people = m.search.isEmpty ? [] : m.people(m.search)
-      ScrollView {
-        LazyVStack(spacing: 2) {
-          if !people.isEmpty {
-            section("Люди")
-            ForEach(people, id: \.id) { person in UserButton(user: person) }
-          }
-          if !m.search.isEmpty && !chats.isEmpty { section("Чаты") }
-          ForEach(chats, id: \.id) { r in ChatRow(r: r) }
-          if chats.isEmpty && people.isEmpty {
-            Text(m.search.isEmpty ? "Здесь пока нет чатов" : "Ничего не найдено").foregroundStyle(
-              Color.muted
-            ).padding(16)
-            if m.search.isEmpty {
-              Button("Написать лично") { m.modal = "new" }.foregroundStyle(m.accent)
-              Button("Создать группу") { m.modal = "group" }.padding(8).foregroundStyle(m.accent)
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(spacing: 2, pinnedViews: [.sectionHeaders]) {
+            Color.clear.frame(height: 0).id("result-start")
+            if !people.isEmpty {
+              section("Люди")
+              ForEach(people, id: \.id) { person in UserButton(user: person) }
             }
+            if !m.search.isEmpty && !chats.isEmpty { section("Чаты") }
+            ForEach(chats, id: \.id) { r in ChatRow(r: r) }
+            if showMessages {
+              Section {
+                if matches.isEmpty { GlobalStatus(find: global) }
+                ForEach(matches, id: \.seq) { hit in
+                  GlobalHitRow(find: global, hit: hit).id("hit-\(hit.seq)")
+                }
+                if !matches.isEmpty { Color.clear.frame(height: 10).id("result-end") }
+              } header: { GlobalResultsTitle(find: global) }
+            } else if chats.isEmpty && people.isEmpty {
+              Text(m.search.isEmpty ? "Здесь пока нет чатов" : "Ничего не найдено").foregroundStyle(
+                Color.muted
+              ).padding(16)
+              if m.search.isEmpty {
+                Button("Написать лично") { m.modal = "new" }.foregroundStyle(m.accent)
+                Button("Создать группу") { m.modal = "group" }.padding(8).foregroundStyle(m.accent)
+              }
+            }
+            if m.search.isEmpty && m.rooms.contains(where: { $0.b("archive") }) {
+              Button(m.archived ? "К чатам" : "Архив") {
+                if m.folder == laterTabID { m.folder = "all" }
+                m.archived.toggle()
+              }.padding()
+                .foregroundStyle(m.accent)
+            }
+          }.padding(.horizontal, 8)
+        }
+        .onChange(of: m.pinScrollRequest) { _, _ in
+          if query.term.isEmpty { proxy.scrollTo("result-start", anchor: .top) }
+        }
+        .onChange(of: query) { _, _ in
+          if !query.term.isEmpty { proxy.scrollTo("result-start", anchor: .top) }
+        }
+        .task(id: global.selected) {
+          let selected = global.selected
+          guard selected > 0 else { return }
+          try? await Task.sleep(for: .milliseconds(75))
+          guard !Task.isCancelled, global.selected == selected else { return }
+          // LazyVStack estimates row heights on a new page. Scroll to the
+          // bottom marker after layout so the last snippet is fully visible.
+          if selected == global.hits.last?.seq {
+            proxy.scrollTo("result-end", anchor: .bottom)
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled, global.selected == selected else { return }
+            proxy.scrollTo("result-end", anchor: .bottom)
+          } else {
+            proxy.scrollTo("hit-\(selected)", anchor: .center)
           }
-          if m.search.isEmpty && m.rooms.contains(where: { $0.b("archive") }) {
-            Button(m.archived ? "К чатам" : "Архив") { m.archived.toggle() }.padding()
-              .foregroundStyle(m.accent)
-          }
-        }.padding(.horizontal, 8)
+        }
       }
+    }
+    .onAppear { m.globalSearch = global }
+    .onDisappear {
+      if m.globalSearch === global { m.globalSearch = nil }
+      focused = false
+      m.finding = false
+      global.reset()
+    }
+    .onChange(of: query, initial: true) { _, _ in global.begin(m) }
+    .onChange(of: m.rooms.map(\.id).sorted()) { _, _ in global.sync(m) }
+    .onChange(of: m.state.i("cursor")) { _, _ in global.sync(m) }
+    .onChange(of: m.jump?.first) { _, _ in
+      if m.jump?.source == .global { focused = false }
     }
   }
   func section(_ name: String) -> some View {
@@ -300,14 +372,14 @@ struct Sidebar: View {
               }.padding(.horizontal, 10).frame(height: 49).background(
                 m.panel == f.id ? Color.selected : .clear, in: RoundedRectangle(cornerRadius: 12)
               ).contentShape(Rectangle())
+            }.contextMenu {
+              Button("Поднять выше") { m.shiftFolder(f.id, by: -1) }
+                .disabled(m.movingFolder || m.folders.first?.id == f.id)
+              Button("Опустить ниже") { m.shiftFolder(f.id, by: 1) }
+                .disabled(m.movingFolder || m.folders.last?.id == f.id)
             }.draggable(f.id).dropDestination(for: String.self) { items, _ in
-              var list = m.folders
-              guard let id = items.first, let a = list.firstIndex(where: { $0.id == id }),
-                let b = list.firstIndex(where: { $0.id == f.id })
-              else { return false }
-              list.insert(list.remove(at: a), at: b)
-              m.pref("folders", list)
-              return true
+              guard let id = items.first else { return false }
+              return m.moveFolder(id, to: f.id)
             }
           }
           SideItem(title: "Создать папку", symbol: "plus.circle", selected: false) {
@@ -315,13 +387,23 @@ struct Sidebar: View {
           }.foregroundStyle(m.accent)
         } else {
           ForEach([""] + m.collections, id: \.self) { k in
-            SideItem(
-              title: k.isEmpty ? "Все записи" : k, symbol: "square.3.layers.3d",
-              selected: m.collection == k
-            ) { m.collection = k }
+            HStack(spacing: 3) {
+              SideItem(
+                title: k.isEmpty ? "Все записи" : k, symbol: "square.3.layers.3d",
+                selected: m.collection == k, count: m.savedCount(k)
+              ) { m.collection = k }
+              if !k.isEmpty && m.collectionVersion != nil {
+                Icon("pencil", "Изменить подборку «" + k + "»") { m.editCollection(k) }
+                  .foregroundStyle(Color.muted)
+              }
+            }.contextMenu {
+              if !k.isEmpty && m.collectionVersion != nil {
+                Button("Изменить подборку…") { m.editCollection(k) }
+              }
+            }
           }
           SideItem(title: "Новая подборка", symbol: "plus", selected: false) {
-            m.modal = "collection"
+            m.editCollection()
           }.foregroundStyle(m.accent)
         }
       }
@@ -330,14 +412,21 @@ struct Sidebar: View {
 }
 struct SideItem: View {
   @EnvironmentObject var m: Model
-  var title: String, symbol: String, selected: Bool, action: () -> Void
+  var title: String, symbol: String, selected: Bool
+  var count: Int? = nil
+  var action: () -> Void
   var body: some View {
     Button(action: action) {
       HStack(spacing: 14) {
         Image(systemName: symbol).frame(width: 24).foregroundColor(selected ? m.accent : nil)
-        Text(title)
-        Spacer()
-        Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Color.muted)
+        Text(title).lineLimit(1)
+        Spacer(minLength: 2)
+        if let count {
+          Text(String(count)).font(.system(size: 13, weight: .medium)).monospacedDigit()
+            .foregroundStyle(selected ? m.accent : Color.muted).fixedSize()
+        } else {
+          Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Color.muted)
+        }
       }.padding(.horizontal, 10).frame(height: 45).background(
         selected ? Color.selected : .clear, in: RoundedRectangle(cornerRadius: 11)
       ).contentShape(Rectangle())
@@ -349,33 +438,54 @@ struct ChatRow: View {
   var r: Obj
   @State private var hover = false
   var body: some View {
-    let last = m.messages.last { $0.s("room") == r.id && !$0.b("deleted") } ?? [:]
+    let last = m.lastPreview(in: r.id) ?? [:]
     let draft = m.drafts[r.id] ?? ""
     let group = r.s("kind") == "group"
     let selected = m.room == r.id
     let compact = m.prefs.b("compact")
     Button {
-      if m.search.isEmpty { m.show(r.id) } else { m.openChat(r.id) }
+      if m.search.isEmpty && m.folder == laterTabID { m.openLater(r) }
+      else if m.search.isEmpty { m.show(r.id) } else { m.openChat(r.id) }
     } label: {
       HStack(spacing: 11) {
         GroupAvatar(room: r, size: compact ? 38 : 46)
         VStack(alignment: .leading, spacing: 5) {
           HStack(spacing: 4) {
             Text(m.title(r)).font(.system(size: 15, weight: .semibold))
+            if r["later"] != nil {
+              Image(systemName: "flag.fill").font(.system(size: 11)).foregroundStyle(m.accent)
+                .fixedSize().accessibilityLabel("Вернуться позже").help(m.laterPreview(r))
+            }
+            if r.i("pinRank") > 0 {
+              Image(systemName: "pin.fill").font(.system(size: 11))
+                .rotationEffect(.degrees(30)).fixedSize()
+                .foregroundStyle(selected ? m.accent : Color.muted)
+                .accessibilityLabel("Закреплённый чат").help("Закреплённый чат")
+            }
             if r.b("mute") {
-              Image(systemName: "bell.slash.fill").font(.system(size: 10)).foregroundStyle(
-                Color.muted)
+              let mode = AlertMode(room: r)
+              Image(systemName: mode.symbol).font(.system(size: 11)).foregroundStyle(Color.muted)
+                .help("Уведомления · " + mode.title)
             }
             Spacer(minLength: 2)
             if r.b("archive") {
               Image(systemName: "archivebox").font(.caption).foregroundStyle(Color.muted)
             }
-            Text(clockText(last)).font(.system(size: 11)).foregroundStyle(Color.muted).fixedSize()
+            if m.queue.contains(where: { $0.s("room") == r.id && !$0.s("error").isEmpty }) {
+              Image(systemName: "exclamationmark.circle").foregroundStyle(Color.danger)
+                .accessibilityLabel("Есть неотправленные сообщения")
+                .help("Неотправленные сообщения · Настройки → Данные и память")
+            }
+            Text(clockText(last, short: true)).font(.system(size: 11)).foregroundStyle(Color.muted).fixedSize()
           }
           HStack(spacing: 4) {
-            if !draft.isEmpty && !selected {
+            if m.folder == laterTabID && m.search.isEmpty && r["later"] != nil {
+              Text(m.laterPreview(r)).foregroundStyle(Color.muted)
+            } else if let attachment = m.transferSummary(room: r.id) {
+              AttachmentSummary(item: attachment)
+            } else if !draft.isEmpty && !selected {
               Text("Черновик").foregroundStyle(Color.danger)
-              Text(draft).foregroundStyle(Color.muted)
+              Text(String(draft.prefix(240))).foregroundStyle(Color.muted)
             } else {
               if last.s("uid") == m.me {
                 Image(systemName: "arrow.turn.up.left").font(.caption2).foregroundStyle(Color.muted)
@@ -398,7 +508,8 @@ struct ChatRow: View {
                 group && !last.isEmpty && last.s("uid") != m.me
                 ? String(m.user(last.s("uid")).s("name").split(separator: " ").first ?? "") + " · "
                 : ""
-              Text(last.isEmpty ? "Нет сообщений" : prefix + last.preview).foregroundStyle(
+              let summary = m.referenceIn(last) == nil ? String(last.preview.prefix(240)) : "Ссылка на сообщение"
+              Text(last.isEmpty ? "Нет сообщений" : prefix + summary).foregroundStyle(
                 selected ? Color.text.opacity(0.85) : .muted)
             }
             Spacer(minLength: 2)
@@ -427,9 +538,8 @@ struct ChatActions: View {
   @EnvironmentObject var m: Model
   let r: Obj
   var body: some View {
-    Button(r.b("mute") ? "Включить звук" : "Без звука") {
-      m.action("mute", ["room": r.id, "value": !r.b("mute")])
-    }
+    RoomAlertMenu(room: r)
+    RoomPinActions(room: r)
     Button(r.b("archive") ? "Вернуть в чаты" : "В архив") {
       m.action("archive", ["room": r.id, "value": !r.b("archive")])
     }

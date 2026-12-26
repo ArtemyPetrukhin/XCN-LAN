@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { client as c, say, type Msg } from "./client";
 import "./discussion.css";
+import { rootPreview } from "./Reading";
 
 const forms = new Intl.PluralRules("ru");
 export function commentCount(n: number) {
@@ -78,6 +79,7 @@ export function useDiscussion(room: string, seq: number) {
   }, [room, seq, c.cursor, c.status, attempt]);
   const older = async (prepare: () => void) => {
     if (!seq || loadingOlder || !page.items.length) return;
+    const generation = c.historyGeneration, start = c.cursor;
     loading(true);
     try {
       const data = await c.api("thread", {
@@ -85,11 +87,13 @@ export function useDiscussion(room: string, seq: number) {
         seq,
         before: page.items[0].seq,
       });
-      if (!alive.current) return;
+      if (!alive.current || generation !== c.historyGeneration || !c.chat(room)) return;
       prepare();
       show((old) => {
         const index = new Map<number, Msg>();
-        for (const m of [...data.messages, ...old.items]) index.set(m.seq, m);
+        const rows = c.historyRows(room, data.messages, data.cursor ?? start);
+        for (const m of [...rows, ...old.items])
+          if (!m.deleted && m.thread === seq) index.set(m.seq, m);
         return {
           ...old,
           items: [...index.values()].sort((a, b) => a.seq - b.seq),
@@ -265,10 +269,12 @@ export function ThreadRoot({
   m,
   quote,
   reply,
+  read,
 }: {
   m: Msg;
   quote: () => void;
   reply: () => void;
+  read?: () => void;
 }) {
   if (m.deleted) return <div className="deletedThread">{removedRoot}</div>;
   return (
@@ -280,8 +286,9 @@ export function ThreadRoot({
           className="body scroll"
           data-quote-source={m.text ? m.seq : undefined}
         >
-          {m.text || m.filename || "Сообщение"}
+          {read ? rootPreview(m.text)+"…" : m.text || m.filename || "Сообщение"}
         </span>
+        {read && <button className="readRoot" onClick={read}>Читать целиком <ChevronRight size={14}/></button>}
       </div>
       {m.text && (
         <button

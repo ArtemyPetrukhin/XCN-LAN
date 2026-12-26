@@ -1,0 +1,154 @@
+.batchEditor header,
+.batchItems li {
+  display: flex;
+  align-items: center;
+}
+.batchEditor header {
+  gap: 12px;
+  padding-right: 24px;
+  margin-bottom: 14px;
+}
+.batchEditor header > span,
+.batchThumb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--accent);
+  background: var(--tint);
+  width: 41px;
+  height: 41px;
+  border-radius: 13px;
+  overflow: hidden;
+}
+.batchEditor header div,
+.batchItems li div {
+  flex: 1;
+  min-width: 0;
+}
+.batchEditor header h2 {
+  padding: 0;
+  margin: 0 0 2px;
+  font-size: 19px;
+}
+.batchEditor p {
+  margin: 8px 0 0;
+  line-height: 1.35;
+  font-size: 13px;
+}
+.batchEditor header p,
+.batchItems strong,
+.batchItems small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  margin: 0;
+}
+.batchItems {
+  max-height: clamp(110px, 38dvh, 330px);
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  overscroll-behavior: contain;
+}
+.batchItems li {
+  padding: 7px 0;
+  border-bottom: var(--edge);
+  scroll-margin-block: 4px;
+}
+.batchItems li:first-child {
+  border-top: var(--edge);
+}
+.batchThumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  margin-right: 10px;
+}
+.batchThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.batchItems strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+.batchItems small {
+  color: var(--secondary);
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.batchEditor .danger {
+  color: var(--danger);
+  white-space: normal;
+}
+.batchItems button {
+  width: 36px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  color: var(--secondary);
+  border-radius: 12px;
+  flex: none;
+}
+.batchItems button:hover:not(:disabled),
+.batchItems button:focus-visible {
+  color: var(--accent);
+  background: var(--tint);
+}
+.batchItems button:last-child {
+  color: var(--danger);
+}
+.batchItems button:disabled {
+  opacity: 0.22;
+}
+.batchEditor textarea {
+  width: 100%;
+  background: var(--surface);
+  border-radius: 14px;
+  padding: 11px 13px;
+  line-height: 1.35;
+  color: var(--text);
+  font-size: 14px;
+  resize: none;
+}
+.batchEditor .primary {
+  margin-top: 12px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.transferBar > div {
+  min-width: 0;
+}
+@media (pointer: coarse) {
+  .batchItems button {
+    height: 44px;
+    width: 42px;
+  }
+  .batchEditor textarea {
+    font-size: 16px;
+  }
+}
+@media (max-width: 365px) {
+  .batchThumb {
+    width: 31px;
+    height: 31px;
+    margin-right: 7px;
+    border-radius: 9px;
+  }
+  .batchItems button {
+    width: 37px;
+  }
+  .batchItems strong {
+    font-size: 13px;
+  }
+  .transferBar.problem {
+    margin-inline: 8px;
+    gap: 3px;
+    padding-left: 9px;
+  }
+  .transferBar.problem > svg {
+    display: none;
+  }
+}

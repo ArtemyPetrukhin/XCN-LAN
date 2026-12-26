@@ -7,43 +7,24 @@ import {
   type ReactNode,
 } from "react";
 import { CornerDownLeft } from "lucide-react";
-import { client as c, say, type Room, type Row } from "./client";
+import { client as c, type Room, type Row } from "./client";
 import "./mentions.css";
 
 // Names are resolved on the server. Don't turn an email, a URL or a
 // member with a matching nickname from a different room into a profile link.
-export function mentionText(
-  text: string,
-  ids: string[] | undefined,
-  open: (id: string) => void,
-) {
-  if (!ids?.length || !text.includes("@")) return text;
+export function* resolvedMentions(text: string, ids: string[] | undefined) {
+  if (!ids?.length || !text.includes("@")) return;
   const members = new Map(
     ids.map((id) => [String(c.user(id).nick).toLowerCase(), id]),
   );
-  let pos = 0;
-  const parts: ReactNode[] = [];
   for (const token of text.matchAll(/(^|[^\p{L}\p{N}_@])@([\p{L}0-9_.-]+)/gu)) {
     const full = token[2].toLowerCase();
     const nick = members.has(full) ? full : full.replace(/\.+$/, "");
     const uid = members.get(nick);
     if (!uid || !nick) continue;
     const start = token.index! + token[1].length;
-    parts.push(text.slice(pos, start));
-    pos = start + nick.length + 1;
-    parts.push(
-      <button
-        key={start}
-        className="mentionLink"
-        title={c.user(uid).name}
-        onClick={() => open(uid)}
-      >
-        {text.slice(start, pos)}
-      </button>,
-    );
+    yield { start, end: start + nick.length + 1, uid };
   }
-  parts.push(text.slice(pos));
-  return parts;
 }
 
 type Token = { start: number; end: number; query: string };
@@ -122,8 +103,6 @@ export function useMentionCompletion(
     if (!token || !field.current) return;
     const next = draft.slice(0, token.start) + "@" + user.nick + " ";
     const text = next + draft.slice(token.end).replace(/^ /, "");
-    if (text.length > field.current.maxLength)
-      return say("Не хватает места для упоминания");
     field.current.focus();
     nextCaret.current = next.length;
     change(text);

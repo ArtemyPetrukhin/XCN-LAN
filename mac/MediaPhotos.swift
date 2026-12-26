@@ -34,7 +34,7 @@ import SwiftUI
   static func preview(_ item: Obj, model: Model) async throws -> NSImage {
     let id = key(item, model: model)
     if let image = previews.object(forKey: id) { return image }
-    let data = try await model.file(item, true)
+    let data = try await model.file(item, true, thumbnail: true)
     try Task.checkCancellation()
     let image = try await decode(data, limit: 880)
     previews.setObject(image, forKey: id, cost: Int(image.size.width * image.size.height * 4))
@@ -121,6 +121,7 @@ extension Model {
   func resetMedia() {
     MediaAudio.shared.stop()
     PhotoSession.current?.close()
+    DocumentSession.current?.close()
     MediaImages.previews.removeAllObjects()
   }
 }

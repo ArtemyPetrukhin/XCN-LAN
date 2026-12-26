@@ -64,7 +64,7 @@ try {
     await text(page, "Общий").waitFor();
     const input = page.getByPlaceholder("Сообщение", { exact: true });
     const dialog = page.getByRole("dialog");
-    const search = page.getByPlaceholder("Поиск чатов и людей");
+    const search = page.getByPlaceholder("Чаты, люди, сообщения");
     if (!mobile) {
       await page.keyboard.press("Control+k");
       await page.waitForFunction(
@@ -271,8 +271,10 @@ try {
           (nodes, id) =>
             nodes.every(
               (n, i) =>
-                n.naturalWidth > 0 &&
-                n.getAttribute("src") === "/" + id + "-" + (i + 1) + ".png",
+                n.naturalWidth === 208 &&
+                n.naturalHeight === 208 &&
+                n.getAttribute("src") ===
+                  "/preview-" + id + "-" + (i + 1) + ".png",
             ),
           id,
         ),
@@ -329,6 +331,8 @@ try {
     );
     await lawPicture.waitFor();
     await lawPicture.evaluate((img) => img.decode());
+    assert.equal(await lawPicture.getAttribute("src"), "/law-1.png");
+    assert(await lawPicture.evaluate((img) => img.naturalWidth > 208));
     assert.equal(
       await lawPicture.getAttribute("alt"),
       "Стикер · Центр Вселенной",

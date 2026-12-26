@@ -12,6 +12,8 @@ struct MediaGallery: View {
   @State private var retry = 0
   private let keys = ["photo", "video", "audio", "file"]
   var body: some View {
+    let deleted = Set(m.entries(room).filter { $0.b("deleted") }.map(\.seq))
+    let visible = items.filter { !deleted.contains($0.seq) }
     VStack(spacing: 12) {
       ChoiceStrip(items: ["Фото", "Видео", "Аудио", "Файлы"], selected: filter) { choice in
         guard choice != filter else { return }
@@ -24,13 +26,13 @@ struct MediaGallery: View {
       ScrollView {
         if filter == 0 {
           LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
-            ForEach(items, id: \.seq) { item in
+            ForEach(visible, id: \.seq) { item in
               MediaThumbnail(item: item).frame(width: 134, height: 134).clipShape(RoundedRectangle(cornerRadius: 9))
             }
           }
         } else {
           LazyVStack(alignment: .leading, spacing: 18) {
-            ForEach(items, id: \.seq) { item in
+            ForEach(visible, id: \.seq) { item in
               VStack(alignment: .leading, spacing: 5) {
                 Text(m.user(item.s("uid")).s("name") + " · " + String(item.s("time").prefix(10)))
                   .font(.caption).foregroundStyle(Color.muted)
@@ -46,7 +48,7 @@ struct MediaGallery: View {
           Button("Повторить") { retry += 1 }.foregroundStyle(m.accent)
         } else if more {
           Button("Загрузить ещё") { cursor = items.last?.seq ?? 0 }.padding().foregroundStyle(m.accent)
-        } else if items.isEmpty {
+        } else if visible.isEmpty {
           Text("Здесь пока ничего нет").padding(50).foregroundStyle(Color.muted)
         }
       }.frame(maxHeight: 440)
