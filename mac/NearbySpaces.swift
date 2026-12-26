@@ -7,7 +7,21 @@ import UniformTypeIdentifiers
 struct JoinAddress: Equatable {
   let link: URL
   let base: String
-  var existing: Bool { link.fragment == "link" || isMessage }
+  let suggestedNick: String
+  var existing: Bool { link.fragment == "link" || !suggestedNick.isEmpty || isMessage }
+
+  static func validNickname(_ text: String) -> Bool {
+    text.range(of: #"\A[\p{L}0-9_.-]{2,32}\z"#, options: .regularExpression) != nil
+  }
+
+  static func personal(_ base: String, nick: String = "") -> String {
+    let plain = base + "/#link"
+    guard validNickname(nick),
+      let encoded = nick.addingPercentEncoding(withAllowedCharacters:
+        CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"))
+    else { return plain }
+    return plain + "/" + encoded
+  }
   var isMessage: Bool { link.fragment?.hasPrefix("m/") == true }
 
   static func messageReference(_ hash: String) -> (String, Int)? {
@@ -30,8 +44,16 @@ struct JoinAddress: Equatable {
       parts.percentEncodedPath.isEmpty || parts.percentEncodedPath == "/",
       let url = parts.url else { return nil }
     let target = parts.fragment ?? ""
-    guard target.isEmpty || target == "link" || Self.messageReference(target) != nil else {
-      return nil
+    // A suggested nickname is local form text, never a credential.
+    if let fragment = parts.percentEncodedFragment, fragment.hasPrefix("link/") {
+      guard let hint = String(fragment.dropFirst(5)).removingPercentEncoding, Self.validNickname(hint)
+      else { return nil }
+      suggestedNick = hint
+    } else {
+      guard target.isEmpty || target == "link" || Self.messageReference(target) != nil else {
+        return nil
+      }
+      suggestedNick = ""
     }
     let port = parts.port ?? (target.hasPrefix("m/") ? (scheme == "https" ? 443 : 80) : 8787)
     guard (1...65535).contains(port) else { return nil }

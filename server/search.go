@@ -42,7 +42,11 @@ func (s *Server) readPage(w http.ResponseWriter, r *http.Request, key string, a 
 	defer current.Rollback()
 	uid, latest := access(current)
 	need(uid == viewer, 401, "Сессия изменилась")
-	if around && latest != rev {
+	if a.s("op") == "calendar" {
+		if latest != rev {
+			page = searchPage(current, a, room, uid, nil)
+		}
+	} else if around && latest != rev {
 		page = aroundMessage(current, a, room, uid)
 	} else if messages := page["messages"].([]D); !around && (global || latest != rev) && len(messages) != 0 {
 		// Membership changes do not increment hub.rev. Always recheck every
@@ -87,7 +91,7 @@ func searchPage(t *sql.Tx, a D, room, viewer string, only []int64) D {
 	query := strings.ToLower(a.s("query"))
 	author, collection, filter := a.s("author"), a.s("collection"), a.s("filter")
 	need(len(author) <= 128 && len(collection) <= 200 && len(query) <= 48000, 400, "Слишком длинный запрос")
-	where := fields + "WHERE room=? AND seq<? AND json_extract(body,'$.deleted') IS NULL"
+	where := "WHERE room=? AND seq<? AND json_extract(body,'$.deleted') IS NULL"
 	args := []any{room, before}
 	global := a.s("op") == "searchAll"
 	limit := 100
@@ -98,8 +102,13 @@ func searchPage(t *sql.Tx, a D, room, viewer string, only []int64) D {
 		}
 		need(strings.TrimSpace(query) != "", 400, "Введите запрос")
 		limit = 30
-		where = fields + "WHERE EXISTS (SELECT 1 FROM members WHERE uid=? AND room=messages.room) AND seq<? AND json_extract(body,'$.deleted') IS NULL"
+		where = "WHERE EXISTS (SELECT 1 FROM members WHERE uid=? AND room=messages.room) AND seq<? AND json_extract(body,'$.deleted') IS NULL"
 		args[0] = viewer
+	}
+	edges := dateBounds(a)
+	if len(edges) > 0 {
+		where += " AND " + messageClock + ">=? AND " + messageClock + "<?"
+		args = append(args, edges[0], edges[len(edges)-1])
 	}
 	if only != nil {
 		where += " AND seq IN (SELECT value FROM json_each(?))"
@@ -149,11 +158,14 @@ func searchPage(t *sql.Tx, a D, room, viewer string, only []int64) D {
 	default:
 		need(false, 400, "Неизвестный фильтр поиска")
 	}
+	if a.s("op") == "calendar" {
+		return calendarPage(t, where, args, edges, filter, query)
+	}
 	const batch = 150
 	args = append(args, batch)
 	found := []D{}
 	for {
-		list := unpack(rows(t, where+" ORDER BY seq DESC LIMIT ?", args...), viewer)
+		list := unpack(rows(t, fields+where+" ORDER BY seq DESC LIMIT ?", args...), viewer)
 		for _, m := range list {
 			args[1] = m.i("seq")
 			if !searchMatches(m, filter, query) {

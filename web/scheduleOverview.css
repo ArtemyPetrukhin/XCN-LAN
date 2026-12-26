@@ -1,0 +1,120 @@
+.brand .scheduleOverviewButton {
+  margin-left: auto;
+  margin-right: 12px;
+  background: var(--tint);
+  color: var(--accent);
+  position: relative;
+}
+.brand .scheduleOverviewButton:hover {
+  background: var(--selected);
+}
+.brand .scheduleOverviewButton > span {
+  position: absolute;
+  right: -6px;
+  top: -5px;
+  min-width: 18px;
+  height: 18px;
+  display: grid;
+  place-content: center;
+  padding: 0 4px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--onAccent);
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--sidebar);
+}
+.brand .scheduleOverviewButton.paused > span {
+  color: white;
+  background: var(--danger);
+}
+.sheet .schedulePanel .overviewHint {
+  margin: 0 0 14px;
+}
+.planOverview ol {
+  padding: 0 12px;
+  border-radius: 17px;
+  margin: 0;
+  list-style: none;
+  background: var(--surface);
+  border: var(--edge);
+}
+.planOverview li + li {
+  border-top: var(--edge);
+}
+.planRoom {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  min-height: 68px;
+  padding-block: 10px;
+  text-align: left;
+  gap: 8px;
+  color: var(--secondary);
+}
+.planRoom:hover strong {
+  color: var(--accent);
+}
+.planRoomSummary {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.planRoomSummary strong {
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--text);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.planRoomSummary strong svg {
+  margin-right: 5px;
+  color: var(--secondary);
+  vertical-align: -1px;
+}
+.planRoomSummary > span {
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  gap: 5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.planRoomSummary > span svg,
+.planRoom > svg {
+  flex: none;
+}
+.planRoomSummary .waitingAttention {
+  color: var(--danger);
+  font-weight: 550;
+}
+.planRoomCount {
+  font-weight: 650;
+  font-size: 12px;
+  line-height: 23px;
+  min-width: 23px;
+  padding: 0 6px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 13px;
+}
+@media (max-width: 370px) {
+  .planOverview ol {
+    padding-inline: 9px;
+  }
+  .planRoom {
+    gap: 7px;
+  }
+  .planRoom > svg {
+    display: none;
+  }
+  .sheet .planOverview h2 {
+    font-size: 16px;
+    white-space: normal;
+  }
+}

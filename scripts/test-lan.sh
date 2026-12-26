@@ -16,12 +16,15 @@ fi
 cp scripts/*.mjs web/sticker-packs.json "$XCN_WORK/ui/"
 (
   cd "$XCN_WORK/ui"
-  for suite in test asset-delivery thumbnails scenarios presence withdraw claim-delivery signals deliveries access alerts devices room-pins message-pins saved-counts collections destination groups leave forward later links avatars edits folders threads discussion-reads history-load search global around design style-changes themes polls tasks stickers boundaries upload-tickets; do
+  for suite in test asset-delivery thumbnails scenarios presence withdraw claim-delivery signals deliveries access alerts devices room-pins message-pins saved-counts collections destination groups leave forward later links avatars edits folders threads discussion-reads scheduled history-load search dates global around design style-changes themes polls tasks stickers boundaries upload-tickets; do
     echo "Testing $suite"
     node "$suite.mjs"
   done
   if [[ -n "${XCN_PEER_IP:-}" ]]; then
     node second-interface.mjs
+  fi
+  if [[ -n "${XCN_V14_SERVER:-}" ]]; then
+    node upgrade14.mjs
   fi
   if [[ -n "${XCN_PREVIOUS_SERVER:-}" ]]; then
     node release-upgrade.mjs

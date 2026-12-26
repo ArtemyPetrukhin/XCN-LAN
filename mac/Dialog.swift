@@ -217,7 +217,7 @@ struct Dialog: View {
   }
   var thread: some View {
     let items = list
-    let showPending = !finding || (m.saved && m.jump == nil && scope.term.isEmpty && find.savedFilter == 0)
+    let showPending = !finding || (m.saved && m.jump == nil && scope.includesPendingNotes)
     let queued = showPending ? m.pendingHere : []
     let illustrated = m.readingSurface
     return ScrollViewReader { proxy in
@@ -250,14 +250,17 @@ struct Dialog: View {
                 let group = !m.saved && i > 0 && previous.s("uid") == msg.s("uid") && moment.joins(prior)
                 // One stable layout child per seq, regardless of date or unread separators.
                 VStack(alignment: .leading, spacing: 0) {
-                  if !m.saved && (i == 0 || moment.key != prior.key) {
-                    Text(moment.day).font(.system(size: 11, weight: .medium)).foregroundStyle(
-                      Color.muted
-                    )
-                    .padding(.horizontal, 12).padding(.vertical, 5).background(
-                      Color.sidebar.opacity(0.86), in: Capsule()
-                    )
-                    .frame(maxWidth: .infinity).padding(.top, 11)
+                  if !m.saved && (scope.bounds.isEmpty || m.jump != nil)
+                    && (i == 0 || moment.key != prior.key) {
+                    let label = Text(moment.day).font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(Color.muted).padding(.horizontal, 12).padding(.vertical, 5)
+                      .background(Color.sidebar.opacity(0.86), in: Capsule())
+                    Group {
+                      if m.canBrowseDates && moment.key > 0 {
+                        Button { m.showCalendar(moment.key) } label: { label }
+                          .help("Перейти к дате")
+                      } else { label }
+                    }.frame(maxWidth: .infinity).padding(.top, 11)
                   }
                   if !finding && !m.saved && marker > 0 && msg.seq > marker && previous.seq <= marker
                     && msg.s("uid") != m.me
@@ -362,7 +365,7 @@ struct Dialog: View {
             .onChange(of: queued.last?.selfKey) { _, cid in
               guard let cid, showPending else { return }
               DispatchQueue.main.async {
-                guard m.jump == nil, find.request == nil || (m.saved && scope.term.isEmpty && find.savedFilter == 0),
+                guard m.jump == nil, find.request == nil || (m.saved && scope.includesPendingNotes),
                   m.pendingHere.contains(where: { $0.selfKey == cid }) else { return }
                 proxy.scrollTo(cid, anchor: m.saved ? .top : .bottom)
               }
@@ -707,6 +710,12 @@ struct Composer: View {
               m.modal = "poll"
             }
             if !m.saved {
+              if m.canSchedule {
+                ActionLine("calendar.badge.clock", "Отправить позже", "⌥⌘↩") {
+                  plus = false
+                  m.showScheduled()
+                }
+              }
               ActionLine("checklist", "Список дел", "⇧⌘L") {
                 plus = false
                 m.modal = "tasks"
@@ -769,6 +778,9 @@ struct Composer: View {
             return .handled
           }
         }
+        if m.canSchedule, m.current.obj("scheduled").i("count") > 0 {
+          ScheduleClock().padding(.bottom,4)
+        }
         Icon("face.smiling", "Эмодзи и стикеры") { emojis = true }.padding(.bottom, 4).popover(
           isPresented: $emojis, arrowEdge: .top
         ) {
@@ -793,6 +805,7 @@ struct Composer: View {
           m.accent, in: Circle()
         )
         .foregroundStyle(Color.onAccent).padding(.bottom, 4).disabled(overLimit).opacity(overLimit ? 0.45 : 1).contextMenu {
+          if m.canSchedule { Button("Отправить позже") { m.showScheduled() } }
           Button("Отправить без звука") { m.send(["silent": true]) }
         }
       } else {

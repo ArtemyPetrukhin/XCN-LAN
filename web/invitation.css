@@ -156,3 +156,68 @@
     min-height: 40px;
   }
 }
+
+.invitation:has(.invitationPersonal) {
+  gap: 12px;
+}
+.invitationPersonal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  cursor: pointer;
+  min-height: 30px;
+  font-size: 13px;
+}
+.invitationPersonal span {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-weight: 550;
+}
+.invitationPersonal input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+}
+.invitationHint:has(.invitationPersonal) {
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.invitation code {
+  max-width: 100%;
+}
+@media (max-height: 650px), (max-width: 365px) {
+  .invitation:has(.invitationPersonal) {
+    gap: 8px;
+  }
+  .invitation:has(.invitationPersonal) .qr {
+    width: min(165px, 100%);
+  }
+  .invitationPersonal {
+    font-size: 12px;
+  }
+  .invitationHint:has(.invitationPersonal) {
+    font-size: 12px;
+  }
+}
+
+@media (min-width: 500px) and (max-height: 440px) {
+  .invitation:has(.invitationPersonal) {
+    gap: 4px 16px;
+  }
+  .invitation:has(.invitationPersonal) h2 {
+    margin-bottom: 1px;
+    line-height: 1.15;
+  }
+  .invitationHint:has(.invitationPersonal) {
+    gap: 1px;
+  }
+  .invitation:has(.invitationPersonal) code {
+    font-size: 12px;
+  }
+}

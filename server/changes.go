@@ -26,6 +26,10 @@ func changesFor(t *sql.Tx, a, out D, actor string) audience {
 			return nil
 		}
 		return audience{actor: true}
+	case "schedule":
+		if out.s("state") != "sent" {
+			return audience{actor: true}
+		}
 	case "chat":
 		room = out.s("id")
 	case "forward":

@@ -367,6 +367,15 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
     m.collection == newName && m.pendingHere.contains { $0.s("cid") == cid }
   }
   await snap("mac-collection-queued")
+  try await wait("saved search") { m.conversationSearch?.request?.collection == newName }
+  guard let search = m.conversationSearch else { throw Problem("saved search unavailable") }
+  search.day = SearchDay().id
+  try await wait("exclude queued date") { search.request?.includesPendingNotes == false }
+  guard m.pendingHere.contains(where: { $0.s("cid") == cid }) else {
+    throw Problem("saved search discarded waiting note")
+  }
+  search.day = 0
+  try await wait("restore queued note") { search.request?.includesPendingNotes == true }
   m.retrySend(cid)
   try await wait("resolved") {
     m.history(room).contains { $0.s("cid") == cid && $0.s("collection") == newName }
@@ -2363,7 +2372,45 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
   m.inspectResponse = nil
   try await Task.sleep(for: .milliseconds(210))
   guard let hit = find.items.first, hit.seq == comment else { throw Problem("superseded response") }
-  m.openMessage(hit.seq, source: .discussion, phrase: find.query)
+  let berlin = TimeZone(identifier: "Europe/Berlin")!
+  let spring = SearchDay(key: 20260329, zone: berlin).range
+  let fall = SearchDay(key: 20261025, zone: berlin).range
+  guard spring[1] - spring[0] == 23 * 3600, fall[1] - fall[0] == 25 * 3600,
+    SearchDay(key: 20240229, zone: berlin).adding(months: 12).id == 20250228
+  else { throw Problem("calendar daylight saving or leap year") }
+  let day = ChatClock.shared.stamp(hit).key
+  let delayedMonth = DelayedResponse("calendar")
+  defer { delayedMonth.release() }
+  m.inspectResponse = { try await delayedMonth.inspect($0) }
+  m.showCalendar(day)
+  guard let picker = m.dateBrowser else { throw Problem("missing calendar") }
+  try await wait("calendar request") { delayedMonth.held }
+  guard app.handle(116, []) else { throw Problem("previous month key") }
+  try await wait("earlier month") { picker.selected?.count == 0 }
+  guard app.handle(121, []) else { throw Problem("next month key") }
+  picker.select(SearchDay(key: day), in: m)
+  try await wait("correct date") { picker.selected?.first == comment }
+  delayedMonth.release()
+  m.inspectResponse = nil
+  guard app.handle(123, []), picker.chosen.id != day, app.handle(124, []),
+    picker.chosen.id == day else { throw Problem("arrow keys") }
+  try await wait("calendar selection") { picker.selected?.count == 1 }
+  let normalSize = app.window.contentView!.frame.size
+  app.window.setContentSize(NSSize(width: 750, height: 530))
+  await snap("mac-date-small")
+  guard picker.error.isEmpty, picker.selected?.first == comment else {
+    throw Problem("stale month replaced current result")
+  }
+  guard app.handle(36, []) else { throw Problem("date apply") }
+  try await wait("dated result") {
+    find.day == day && find.request?.bounds.count == 2 && find.selected == comment
+  }
+  await snap("mac-date-result")
+  app.window.setContentSize(normalSize)
+  m.showCalendar()
+  try await wait("reopened filter") { m.dateBrowser?.selected?.first == comment }
+  await snap("mac-date-search")
+  m.dateBrowser?.apply(m, first: true)
   try await wait("discussion") {
     m.inDiscussion && !m.discussion.loading && m.conversationSearch != nil
       && m.conversationSearch !== find
@@ -2378,8 +2425,16 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
     throw Problem("did not return to parent search")
   }
   try await wait("restore parent search and filters") {
-    m.conversationSearch?.query == "рассвете" && m.conversationSearch?.selected == comment
+    m.conversationSearch?.day == day && m.drafts[room] == "Запомнить время"
+      && m.conversationSearch?.query == "рассвете" && m.conversationSearch?.selected == comment
       && m.conversationSearch?.author == m.me && m.conversationSearch?.items.count == 1
+  }
+  m.showCalendar()
+  try await wait("clear date") { m.dateBrowser?.selected?.count == 1 }
+  m.dateBrowser?.apply(m, clear: true)
+  try await wait("retain filters") {
+    m.conversationSearch?.day == 0 && m.conversationSearch?.selected == comment
+      && m.conversationSearch?.author == m.me
   }
   m.openMessage(hit.seq, source: .discussion, phrase: "рассвете")
   try await wait("reopen result in discussion") {
@@ -2952,6 +3007,224 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
   m.drafts[room] = nil
 }
 
+@MainActor private func checkScheduled(
+  _ m: Model, snap: (String) async -> Void, log: (String) -> Void
+) async throws {
+  let room = "general"
+  let window = App.delegate.window!
+  let size = window.contentView!.frame.size
+  let oldDraft = m.drafts[room]
+  let gate = DelayedResponse("schedule")
+  defer {
+    gate.release()
+    m.inspectResponse = nil
+    m.modal = ""
+    m.drafts[room] = oldDraft
+    m.navigate(3)
+    m.panel = "5"
+    m.notice = ""
+    window.setContentSize(size)
+  }
+  func wait(_ name: String, _ condition: () -> Bool) async throws {
+    for _ in 0..<190 {
+      if condition() { return }
+      try await Task.sleep(for: .milliseconds(60))
+    }
+    throw Problem("schedule " + name + " / " + m.status + " / " + (m.scheduling?.issue ?? m.notice))
+  }
+  func queue(_ count: Int = 1) async throws -> ScheduleSession {
+    m.showScheduled(list: true)
+    guard let session = m.scheduling else { throw Problem("missing schedule list") }
+    try await wait("list") { session.items?.count == count }
+    return session
+  }
+  func rows() async throws -> [Obj] {
+    try await m.api("schedule", ["mode": "list", "room": room]).list("items")
+  }
+  let app = App.delegate
+  m.show(m.me)
+  m.showScheduled()
+  guard m.modal.isEmpty else { throw Problem("scheduler in saved") }
+  m.show(room)
+  let source = "Берём пледы на пристань?"
+  m.drafts[room] = source
+  m.writing = true
+  guard app.handle(36, [.command, .shift]), m.modal.isEmpty else {
+    throw Problem("silent shortcut")
+  }
+  try await wait("silent post") {
+    m.history(room).contains { $0.s("text") == source && $0.b("silent") }
+  }
+  guard let root = m.history(room).last(where: { $0.s("text") == source }) else {
+    throw Problem("missing source")
+  }
+  let message = "Термос у меня, принесу к девяти."
+  m.drafts[room] = message
+  guard app.handle(36, [.command, .option]), let create = m.scheduling, create.text == message,
+    create.creating
+  else { throw Problem("schedule shortcut") }
+  create.text = "  "
+  guard !create.canSave(m) else { throw Problem("schedule whitespace") }
+  create.text = String(repeating: "🌿", count: 12001)
+  guard !create.canSave(m) else { throw Problem("schedule length") }
+  create.text = message
+  create.when = m.scheduleNow.addingTimeInterval(-30)
+  guard !create.canSave(m) else { throw Problem("schedule past") }
+  create.when = m.scheduleNow.addingTimeInterval(370 * 86400)
+  guard !create.canSave(m) else { throw Problem("schedule year") }
+  create.when = SendTime.preset(0, after: m.scheduleNow)
+  create.silent = true
+  guard Calendar.current.component(.hour, from: create.when) == 9, create.canSave(m) else {
+    throw Problem("schedule tomorrow")
+  }
+  await snap("mac-scheduled-editor")
+  window.setContentSize(NSSize(width: 750, height: 530))
+  await snap("mac-scheduled-small")
+  var lost = 0
+  m.inspectResponse = { op in
+    if op == "schedule" && lost < 2 {
+      lost += 1
+      throw URLError(.networkConnectionLost)
+    }
+  }
+  await create.save(m)
+  m.inspectResponse = nil
+  guard create.retry?.s("cid") == create.id.uuidString, lost == 2, m.drafts[room] == message else {
+    throw Problem("schedule loss")
+  }
+  await snap("mac-scheduled-retry")
+  await create.repeatRequest(m)
+  try await wait("create") { m.modal.isEmpty && m.current.obj("scheduled").i("count") == 1 }
+  guard m.drafts[room] == "", !m.history(room).contains(where: { $0.s("text") == message }),
+    try await rows().count == 1
+  else { throw Problem("pending schedule exposure") }
+  let unseen = m.chat(room).i("unread")
+  m.navigate(1)
+  let other = m.draftKey
+  let saved = m.drafts[other]
+  m.drafts[other] = "Проверить билеты"
+  m.showAgenda()
+  guard m.modal == "agenda", m.scheduledRooms.map(\.id) == [room] else {
+    throw Problem("schedule overview")
+  }
+  await snap("mac-schedule-overview")
+  let priorList = DelayedResponse("schedule")
+  defer { priorList.release() }
+  m.inspectResponse = { try await priorList.inspect($0) }
+  m.manageScheduled(room)
+  try await wait("first list in flight") { priorList.held }
+  guard let prior = m.scheduling else { throw Problem("missing prior session") }
+  m.modal = "agenda"
+  m.manageScheduled(room)
+  guard let popup = m.scheduling, popup.overview, popup.room == room, popup !== prior else {
+    throw Problem("schedule overview target")
+  }
+  try await wait("cross-room list") { popup.items?.count == 1 }
+  priorList.release()
+  m.inspectResponse = nil
+  await snap("mac-schedule-overview-room")
+  guard m.draftKey == other, m.drafts[other] == "Проверить билеты",
+    m.chat(room).i("unread") == unseen, popup.listError.isEmpty,
+    popup.items?.first?.text == message, prior.items == nil
+  else { throw Problem("overview changed chat, draft or current list") }
+  m.drafts[other] = saved
+  m.modal = "agenda"
+  guard m.scheduling == nil else { throw Problem("left overview list request in flight") }
+  m.modal = ""
+  m.show(room)
+  log("PASS native overview keeps active room, read state and draft")
+  let view = try await queue()
+  guard let original = view.items?.first, original.silent, original.text == message else {
+    throw Problem("schedule contents")
+  }
+  await snap("mac-scheduled-list")
+  view.open(original, at: m.scheduleNow)
+  view.text = "Черновик с Mac"
+  log("PREPARE linked schedule")
+  try await wait("linked edit") { view.stale }
+  guard let fresh = view.newest, fresh.text == "К десяти принесу термос",
+    fresh.when != original.when, view.text == "Черновик с Mac", !view.canSave(m)
+  else { throw Problem("schedule conflict") }
+  await snap("mac-scheduled-conflict")
+  view.open(fresh, at: m.scheduleNow)
+  view.text = "Сбор в десять у лодок"
+  view.when = SendTime.preset(60, after: m.scheduleNow)
+  await view.save(m)
+  try await wait("revision") { view.items?.first?.text == "Сбор в десять у лодок" }
+  guard let edited = view.items?.first else { throw Problem("edited post") }
+  view.review = ScheduleSession.Review(row: edited, cancel: false)
+  await snap("mac-scheduled-confirm")
+  await view.accept(m)
+  try await wait("send now") {
+    m.history(room).filter { $0.s("text") == edited.text }.count == 1 && view.items?.isEmpty == true
+  }
+  guard m.history(room).last(where: { $0.s("text") == edited.text })?.b("silent") == true else {
+    throw Problem("schedule silent")
+  }
+  m.modal = ""
+  m.drafts[room] = "Черновик в общем"
+  m.openDiscussion(root)
+  m.respond(root, quote: "пледы")
+  m.drafts[m.draftKey] = "У меня есть два"
+  m.showScheduled()
+  guard let reply = m.scheduling, reply.parent == root.seq, reply.quote == "«пледы»" else {
+    throw Problem("missing thread quotation")
+  }
+  await snap("mac-scheduled-comment")
+  await reply.save(m)
+  try await wait("comment") { m.modal.isEmpty && m.current.obj("scheduled").i("count") == 1 }
+  guard m.drafts[m.draftKey] == "", m.reply.isEmpty, m.quoteText.isEmpty,
+    m.drafts[room] == "Черновик в общем"
+  else { throw Problem("thread draft") }
+  m.closeDiscussion()
+  let pending = try await queue()
+  guard pending.items?.first?.quote == "пледы", pending.items?.first?.thread == root.seq else {
+    throw Problem("quoted item lost")
+  }
+  _ = try await m.api("delete", ["room": room, "seq": root.seq])
+  try await wait("source removed") { pending.items?.first?.reason == "source" }
+  guard let paused = pending.items?.first else { throw Problem("no paused item") }
+  pending.open(paused, at: m.scheduleNow)
+  guard !pending.canSave(m) else { throw Problem("undisclosed detach") }
+  await snap("mac-scheduled-paused")
+  pending.detach = true
+  await pending.save(m)
+  try await wait("detached") {
+    pending.items?.first?.paused == false && pending.items?.first?.thread == 0
+  }
+  guard let moved = pending.items?.first, moved.reply == 0, moved.quote.isEmpty else {
+    throw Problem("orphan quote")
+  }
+  pending.review = ScheduleSession.Review(row: moved, cancel: true)
+  await pending.accept(m)
+  try await wait("cancel") { pending.items?.isEmpty == true && m.current["scheduled"] == nil }
+  m.modal = ""
+  window.setContentSize(size)
+  m.drafts[room] = "Первый черновик"
+  m.showScheduled()
+  guard let slow = m.scheduling else { throw Problem("schedule late form") }
+  m.inspectResponse = { try await gate.inspect($0) }
+  let saving = Task { await slow.save(m) }
+  try await wait("late response") { gate.held }
+  m.modal = ""
+  m.drafts[room] = "Второй черновик"
+  m.drafts[room] = "Первый черновик"
+  gate.release()
+  await saving.value
+  m.inspectResponse = nil
+  let stored = try await rows()
+  guard m.drafts[room] == "Первый черновик", stored.count == 1,
+    stored.first?.s("cid") == slow.id.uuidString
+  else { throw Problem("draft version") }
+  _ = try await m.api(
+    "schedule",
+    ["room": room, "cid": stored[0].s("cid"), "version": stored[0].s("version"), "mode": "cancel"])
+  try await wait("final receipt") { m.current["scheduled"] == nil }
+  log(
+    "PASS Mac schedule shortcut, silence, dates, replay, linked edit, conflict, comment, pause, cancel and delayed receipt"
+  )
+}
+
 @MainActor private func checkInvitation(
   _ m: Model, snap: (String) async -> Void, dest: URL, log: (String) -> Void
 ) async throws {
@@ -2962,7 +3235,8 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
     await snap(name)
     let code = try InvitationImage.decode(dest.appendingPathComponent(name + ".png"))
     guard code == address + suffix, let target = JoinAddress(code, fromCode: true),
-      target.base == address, target.existing == (suffix == "/#link")
+      target.base == address, target.existing == suffix.hasPrefix("/#link"),
+      target.suggestedNick == (suffix.hasPrefix("/#link/") ? m.user(m.me).s("nick") : "")
     else { throw Problem("invite QR " + name) }
   }
   defer {
@@ -2988,6 +3262,12 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
   try await decode("mac-qr-restored")
   m.modal = "inviteDevice"
   try await decode("mac-qr-link", suffix: "/#link")
+  m.includeNick = true
+  try await decode("mac-qr-personal", suffix: "/#link/vera")
+  m.modal = "invite"
+  guard !m.includeNick else { throw Problem("leaked nickname into general invitation") }
+  m.modal = "inviteDevice"
+  try await decode("mac-qr-bare-again", suffix: "/#link")
   let devices = Set(m.state.list("devices").filter { $0.s("uid") == m.me }.map(\.id))
   log("PREPARE device link")
   for _ in 0..<180 where m.state.list("tickets").filter({ $0.b("link") }).count < 2 {
@@ -3039,6 +3319,7 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
       }
       guard m.otherSessions.contains(where: { $0.id == other.id && $0.s("alias") == "Рабочий браузер" })
       else { throw Problem("missing device alias") }
+      try await checkScheduled(m,snap:snap,log:log)
       try await m.changeRoomPin("general", .pin)
       for _ in 0..<100 where m.chat("general").i("pinRank") == 0 {
         try await Task.sleep(for: .milliseconds(40))
@@ -3175,6 +3456,12 @@ private func makeAudioFixture(_ url: URL, silentLoops: Int = 0) throws {
   let local = "http://192.168.1.25:8787"
   guard JoinAddress("  192.168.1.25  ")?.base == local,
     JoinAddress(local + "/#link")?.existing == true,
+    JoinAddress(JoinAddress.personal(local,nick:"Соня_2"),fromCode:true)?.suggestedNick == "Соня_2",
+    JoinAddress(local+"/#link/Соня_2")?.base == local,
+    JoinAddress.personal(local,nick:"ab/c") == local + "/#link",
+    ["%E0%A4","ab%2Fcd","ab%0A","a",String(repeating:"x",count:33)].allSatisfy({
+      JoinAddress(local + "/#link/" + $0,fromCode:true) == nil
+    }),
     JoinAddress(local + "/#m/" + UUID().uuidString + "/7")?.isMessage == true,
     JoinAddress("192.168.1.25", fromCode: true) == nil,
     ["file:///tmp", "http://u:p@192.168.1.25:8787", local + "/other",

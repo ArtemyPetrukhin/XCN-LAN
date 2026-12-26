@@ -6,12 +6,15 @@ import SwiftUI
   struct Scope: Equatable {
     let room: String, thread: Int, term: String, author: String, filter: String, collection: String
     let advanced: Bool
+    let bounds: [Int]
+    var includesPendingNotes: Bool { bounds.isEmpty && term.isEmpty && filter.isEmpty && author.isEmpty }
     var active: Bool {
-      !term.isEmpty || (advanced && (!author.isEmpty || !filter.isEmpty || !collection.isEmpty))
+      !bounds.isEmpty || !term.isEmpty || (advanced && (!author.isEmpty || !filter.isEmpty || !collection.isEmpty))
     }
     func params(before: Int) -> Obj {
       var p: Obj = ["room": room, "query": term, "before": before]
       if advanced {
+        if !bounds.isEmpty { p["dateRange"] = bounds }
         if thread > 0 { p["thread"] = thread }
         if !author.isEmpty { p["author"] = author }
         if !filter.isEmpty { p["filter"] = filter }
@@ -22,6 +25,7 @@ import SwiftUI
   }
 
   @Published var savedFilter = 0
+  @Published var day = 0
   @Published var query = ""
   @Published var author = ""
   @Published var kind = ""
@@ -46,13 +50,18 @@ import SwiftUI
     let query: String, author: String, kind: String
     let cursors: [Int]
     let selected: Int
+    let day: Int
   }
   func bookmark(_ seq: Int) -> Bookmark? {
-    guard request?.thread == 0, items.contains(where: { $0.seq == seq }) else { return nil }
-    return Bookmark(query: query, author: author, kind: kind, cursors: cursors, selected: seq)
+    let onPage = items.contains(where: { $0.seq == seq })
+    // The first hit of a busy day may fall outside the first page.
+    guard request?.thread == 0, onPage || day > 0 else { return nil }
+    return Bookmark(query: query, author: author, kind: kind, cursors: onPage ? cursors : [],
+      selected: seq, day: day)
   }
   func restore(_ bookmark: Bookmark, in m: Model) {
     cancel()
+    day = bookmark.day
     query = bookmark.query
     author = bookmark.author
     kind = bookmark.kind
@@ -70,9 +79,11 @@ import SwiftUI
       term: enabled ? query.trimmingCharacters(in: .whitespacesAndNewlines) : "",
       author: enabled && !m.saved ? author : "",
       filter: m.saved ? ["", "media", "files", "links", "pinned"][savedFilter] : (enabled ? kind : ""),
-      collection: m.saved ? m.collection : "", advanced: m.state.i("searchAPI") >= 1)
+      collection: m.saved ? m.collection : "", advanced: m.state.i("searchAPI") >= 1,
+      bounds: enabled && m.canBrowseDates && day > 0 ? SearchDay(key: day).range : [])
   }
   func clear() {
+    day = 0
     query = ""
     author = ""
     kind = ""
@@ -230,6 +241,18 @@ struct ConversationSearchBar: View {
           .onChange(of: find.focus) { _, _ in focused = true }
           .onChange(of: focused) { _, v in if v && m.saved { m.searchThread = true } }
           .onSubmit { find.step(NSEvent.modifierFlags.contains(.shift) ? -1 : 1, in: m) }
+        if m.canBrowseDates {
+          if find.day > 0 {
+            Button { m.showCalendar() } label: {
+              Text(SearchDay(key: find.day).compact)
+                .font(.system(size: 12, weight: .semibold)).foregroundStyle(m.accent)
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(m.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+            }.fixedSize().help("Изменить дату")
+          } else {
+            Icon("calendar", "Поиск по дате") { m.showCalendar() }
+          }
+        }
         if scope.active {
           Text(
             find.loading

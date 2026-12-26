@@ -41,7 +41,7 @@ try {
   await a.api("ack", { room: "general", seq: seen.seq, read: true });
   await a.api("prefs", { key: "folders", value: [{ title: "Клуб" }] });
   const savedRoom = (state) => state.rooms.find((room) => room.id === a.uid);
-  await a.api("prefs", {key: "collections", value: ["Идеи", "Билеты"]});
+  await a.api("prefs", { key: "collections", value: ["Идеи", "Билеты"] });
   assert.equal(savedRoom(await a.sync()).collectionKeys, undefined);
   const legacy = await a.upload("general", "первая.txt", "первая версия");
   const fileEntry = await a.send("Документ", "general", { file: legacy });
@@ -69,7 +69,10 @@ try {
   assert.equal(upgraded.roomPinAPI, 1);
   assert.equal(upgraded.messagePinAPI, 1);
   assert.deepEqual(baseline.messagePin, {
-    seq: first.seq, thread: 0, preview: "Первая встреча 📦", count: 1,
+    seq: first.seq,
+    thread: 0,
+    preview: "Первая встреча 📦",
+    count: 1,
   });
   assert.equal(upgraded.laterAPI, 1);
   const firstMark = await a.api("later", {
@@ -173,7 +176,19 @@ try {
   });
   await a.api("pin", { room: group, seq: temporary.seq, value: true });
   assert.equal((await groupFrom(b)).messagePin.seq, temporary.seq);
+  const plan = {
+    mode: "create",
+    room: group,
+    cid: crypto.randomUUID(),
+    sendAt: Math.floor(Date.now() / 1000) + 1800,
+    text: "Собираемся у входа",
+    reply: temporary.seq,
+  };
+  const planned = await a.api("schedule", plan);
+  const leaving = { ...plan, cid: crypto.randomUUID(), reply: undefined };
+  await b.api("schedule", leaving);
   await switchTo(previous);
+  assert.equal((await a.sync()).scheduleAPI, undefined);
   assert.equal((await copied(temporary.seq)).pin, true);
   assert.equal(await (await b.file(fileHandle)).text(), "первая версия");
   assert.equal((await copied(forwarded.seq + 1)).text, "Во сколько?");
@@ -213,6 +228,21 @@ try {
   await a.api("delete", { room: "general", seq: sent.seq });
   await owner.send("До обновления");
   await switchTo(current);
+  const lost = await b.api("schedule", leaving);
+  assert.equal(lost.state, "canceled");
+  const pending = await a.api("schedule", { mode: "list", room: group });
+  assert.equal(pending.items.length, 1);
+  assert.equal(pending.items[0].reason, "source");
+  assert.notEqual(pending.items[0].version, planned.version);
+  await a.api("schedule", {
+    mode: "cancel",
+    room: group,
+    cid: plan.cid,
+    version: pending.items[0].version,
+  });
+  console.log(
+    "PASS legacy helper cancels on departure and pauses a reply to a deleted post",
+  );
   assert.equal((await a.api("forward", transfer)).seq, forwarded.seq);
   assert.equal(await (await b.file(fileHandle)).text(), "первая версия");
   assert.equal((await copied(forwarded.seq + 1)).forwardAuthor, undefined);
@@ -240,12 +270,16 @@ try {
   const returnedKeys = savedRoom(await a.sync()).collectionKeys;
   assert.equal(returnedKeys["Идеи"], firstKeys["Идеи"]);
   assert.notEqual(returnedKeys["Билеты"], firstKeys["Билеты"]);
-  console.log("PASS existing collections gain persistent keys, only the one removed and recreated in 1.3 gets a new key");
+  console.log(
+    "PASS existing collections gain persistent keys, only the one removed and recreated in 1.3 gets a new key",
+  );
   const upgradedGroup = await groupFrom(b);
   assert.equal(upgradedGroup.symbol, "🎬");
   assert.equal(upgradedGroup.messagePin, undefined);
   assert.deepEqual(afterRollback.messagePin, baseline.messagePin);
-  console.log("PASS existing pins survive upgrade, pins deleted in 1.3 leave no stale summary");
+  console.log(
+    "PASS existing pins survive upgrade, pins deleted in 1.3 leave no stale summary",
+  );
   assert(upgradedGroup.rosterVersion > rosterBefore);
   await a.api(
     "leaveGroup",

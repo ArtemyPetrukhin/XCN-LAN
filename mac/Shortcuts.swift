@@ -77,6 +77,8 @@ extension App {
       }
       return true
     }
+    if m.modal == "calendar", mods.intersection([.command, .control, .option, .shift]).isEmpty,
+      let calendar = m.dateBrowser { return calendar.handle(code, in: m) }
     guard m.modal.isEmpty else { return false }
     if code == 109 && mods == .shift && !m.room.isEmpty {
       m.menuSeq = m.hoveredSeq != 0 ? m.hoveredSeq : (m.timeline.last(where: {!$0.b("deleted")})?.seq ?? 0)
@@ -103,6 +105,11 @@ extension App {
         if index < list.count { m.show(list[index].id) }
         return true
       }
+    }
+    if (code == 36 || code == 76), mods == [.command, .option] {
+      if let input = window.firstResponder as? NSTextView, input.hasMarkedText() { return false }
+      m.showScheduled()
+      return true
     }
     if mods == [.command, .shift] {
       switch code {
@@ -187,7 +194,7 @@ struct KeyGuide: View {
       + [
         ("Чат по номеру", "⌘1…9"), ("Предыдущий или следующий чат", "⌥↑  ⌥↓"),
         ("Последнее своё сообщение", "↑"), ("Новая строка", "⇧↩"), ("Отправить без звука", "⇧⌘↩"),
-        ("Отмена или назад", "Esc"), ("Оформление", "⌘,"), ("Сочетания клавиш", "⌘/"),
+        ("Отправить позже", "⌥⌘↩"), ("Отмена или назад", "Esc"), ("Оформление", "⌘,"), ("Сочетания клавиш", "⌘/"),
       ]
     ScrollView {
       VStack(spacing: 3) {

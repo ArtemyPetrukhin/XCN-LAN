@@ -9,6 +9,8 @@ import React, {
 } from "react";
 import { JoinChallenge } from "./JoinChallenge";
 import { Devices } from "./Devices";
+import { Scheduled } from "./Scheduled";
+import { ScheduledButton, ScheduleOverview } from "./ScheduleOverview";
 import { hold } from "./hold";
 import { stamp, when, useLocalDay } from "./chatTime";
 import { addressFor, messageReference, useMessageLinks } from "./MessageLinks";
@@ -27,6 +29,7 @@ import { PendingMessage, PendingDetails } from "./outbox";
 import { createRoot } from "react-dom/client";
 import {
   MessageCircle,
+  CalendarClock,
   Flag,
   FlagOff,
   Link2,
@@ -95,6 +98,7 @@ import {
   BookmarkPlus,
   type LucideIcon,
 } from "lucide-react";
+import { loginHint, linking } from "./loginHint";
 import { Invitation } from "./Invitation";
 import { MessageAlert, RoomAlerts } from "./MessageAlerts";
 import {
@@ -133,6 +137,7 @@ import "./designer.css";
 import { LiveWallpaper } from "./LiveWallpaper";
 import { useMentionCompletion } from "./mentions";
 import { useMessageJump, backFromJump, JumpHeader, JumpNotice, JumpEdge, ContextLink, type JumpTarget } from "./MessageJump";
+import { DaySearch } from "./DaySearch";
 import { SearchControls, SearchNotice, SearchPageButton, useConversationSearch, type SearchBookmark } from "./ConversationSearch";
 import { useGlobalSearch, GlobalResults, SearchScopes, type Hit } from "./GlobalSearch";
 import { ThreadInbox, readPosition, readByOthers, unreadRoots, useReadTarget } from "./ThreadInbox";
@@ -443,15 +448,20 @@ function confirmAction(
 }
 function Login() {
   const [name, N] = state(""),
-    [nick, K] = state(""),
+    [nick, K] = state(() => loginHint(location.hash)),
     [recovery, Recover] = state(""),
-    [link, L] = state(() => location.hash === "#link" || location.hash.startsWith("#m/")),
+    [link, L] = state(() => linking(location.hash) || location.hash.startsWith("#m/")),
     [withCode, useCode] = state(false),
     [q, Q] = state<Row>(),
     [busy, B] = state(false);
+  const suggested = ref(loginHint(location.hash));
   effect(() => {
     const useLink = () => {
-      if ((location.hash !== "#link" && !location.hash.startsWith("#m/")) || q || busy) return;
+      if ((!linking(location.hash) && !location.hash.startsWith("#m/")) || q || busy) return;
+      const next = loginHint(location.hash);
+      const was = suggested.current;
+      suggested.current = next;
+      K(value => !value || value === was ? next : value);
       L(true);
       Recover("");
       useCode(false);
@@ -546,7 +556,9 @@ function Login() {
                 onChange={(e) => K(e.target.value)}
               />
             </label>
-            {link && !withCode && <p className="linkHelp">Введите прежний ник. Подтвердите вход на своём устройстве или обратитесь к организатору.</p>}
+            {link && !withCode && <p className="linkHelp">{suggested.current && nick === suggested.current
+              ? "Проверьте ник из ссылки. Запросите привязку и сверьте коды на двух устройствах."
+              : "Введите прежний ник. Подтвердите вход на своём устройстве или обратитесь к организатору."}</p>}
             {link && withCode && (
               <label>
                 <Shield />
@@ -571,7 +583,7 @@ function Login() {
               type="button"
               disabled={busy}
               className={link ? "link switchMethod" : "secondary"}
-              onClick={() => { L(!link); useCode(false); Recover(""); }}
+              onClick={() => { if (link && nick === suggested.current) K(""); else if (!link && !nick) K(suggested.current); L(!link); useCode(false); Recover(""); }}
             >
               {link ? "Новый участник" : "У меня есть профиль"}
             </button>
@@ -737,22 +749,31 @@ function NewChat({ group = false }: { group?: boolean } = {}) {
     </>
   );
 }
-function copy(t: string, success = "Скопировано") {
-  if (navigator.clipboard)
-    navigator.clipboard
-      .writeText(t)
-      .then(() => say(success))
-      .catch(() => prompt("Скопируйте текст", t));
-  else {
-    const el = document.createElement("textarea");
-    document.body.append(el);
+function copy(t: string, success: string | (() => void) = "Скопировано") {
+  const done = () => typeof success === "string" ? say(success) : success();
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(t).then(done, () => prompt("Скопируйте текст", t));
+    return;
+  }
+  const target = document.activeElement;
+  const el = document.createElement("textarea");
+  el.readOnly = true;
+  el.style.cssText = "position:fixed;inset:0;opacity:0;pointer-events:none";
+  document.body.append(el);
+  let ok = false;
+  try {
     el.value = t;
     el.select();
-    const ok = document.execCommand("copy");
+    el.setSelectionRange(0,t.length);
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  } finally {
     el.remove();
-    if (ok) say(success);
-    else prompt("Скопируйте текст", t);
+    if (target instanceof HTMLElement) target.focus({preventScroll:true});
   }
+  if (ok) done();
+  else prompt("Скопируйте текст",t);
 }
 function Invite({device = false}: {device?: boolean}) {
   return <Invitation copyLink={copy} device={device} />;
@@ -1754,6 +1775,19 @@ function Dialog({
   const jump = useMessageJump(id,thread,arrival,
     (branch,target)=>enterThread(branch,target),()=>tab(1),returnSearch,back);
   const find = useConversationSearch(r, thread, collection, filter,jump.active,initialSearch);
+  const calendar = (initial = 0) => {
+    if (!find.dated) return;
+    sheet(<DaySearch scope={find.dateScope} initial={initial} active={find.day} close={close}
+      pick={(day, seq) => {
+        close();
+        if (c.room !== id || !c.chat(id)) return;
+        if (jump.active) jump.clear();
+        find.onDay(day);
+        if (seq) jump.show({seq, via:"search", phrase:find.term, ...(!thread && {
+          bookmark: {...find.bookmark(seq), day, trail:undefined, selection:{key:"",seq:0}}
+        })});
+      }} />);
+  };
   const finding = find.active || jump.active;
   const search = find.opened && !jump.active;
   const readThrough = readPosition(r, thread);
@@ -1846,7 +1880,7 @@ function Dialog({
     x.room === id && (x.thread || 0) === thread &&
     (!saved || !collection || (x.collectionKey ? x.collectionKey === collectionKey : x.collection === collection))
   );
-  const showPendingNotes = saved && !jump.active && !find.term && !find.author && !filter;
+  const showPendingNotes = saved && !jump.active && !find.day && !find.term && !find.author && !filter;
   const outbox = queued.map((item) => (
     <PendingMessage key={item.cid} item={item} open={() => sheet(
       <PendingDetails
@@ -2026,6 +2060,19 @@ function Dialog({
     input.current?.focus();
     requestAnimationFrame(bottom);
   };
+  const canSchedule = c.scheduleAPI >= 1 && !saved && !edit && !readOnly && !upload && !recording;
+  const schedule = (list = false) => {
+    if (!canSchedule || (!list && overLimit)) return;
+    const active = c.snapshotDraft(draftKey, draft);
+    c.tip = "";
+    sheet(<Scheduled room={id} initial={list ? undefined : outgoing(body)}
+      quote={reply?.selectedText || reply?.text} close={close}
+      confirmed={() => {
+        c.clearSentDraft(active);
+        D((current) => current === draft ? (c.drafts[draftKey] || "") : current);
+        R((current) => current?.seq === reply?.seq && current?.selectedText === reply?.selectedText ? undefined : current);
+      }}/>);
+  };
   const openPoll = () => sheet(<PollEditor initial={length > 500 ? "" : draft} send={send} />);
   const setEdit = (m: Msg) => {
     if (upload || recording) return;
@@ -2062,6 +2109,11 @@ function Dialog({
       )
         return;
       const cmd = e.metaKey || e.ctrlKey;
+      if (cmd && e.altKey && !e.shiftKey && e.key === "Enter" && canSchedule && !overLimit && !viewerVisible()) {
+        e.preventDefault();
+        schedule();
+        return;
+      }
       if (cmd && e.shiftKey && e.code === "KeyF" && c.forwardAPI && !viewerVisible() && !recording) {
         const active = document.activeElement?.closest("article[id]") ||
           document.querySelector("article[id]:hover");
@@ -2295,7 +2347,7 @@ function Dialog({
       {mainInbox && <MainInbox room={r} report={say} open={seq=>jump.show({seq,via:"pending"})}/>}
       {!saved && !thread && !finding && !search && r.unread > 0 &&
         <ThreadInbox room={r} open={(root,seq) => enterThread(root,{seq,via:"pending"})}/>}
-      {search && <SearchControls find={find} close={finishSearch} />}
+      {search && <SearchControls find={find} close={finishSearch} calendar={()=>calendar()} />}
       {saved && !jump.active && (
         <div className="chips savedFilters">
           {(r.messagePin || filter === 4) && (
@@ -2477,7 +2529,10 @@ function Dialog({
             author = saved ? m.author || m.uid : m.uid;
           return (
             <React.Fragment key={m.seq}>
-              {!saved && first && <div className="date">{instant.label}</div>}
+              {!saved && first && !(resultsVisible && find.day) && (find.dated && instant.day>0
+                ? <button className="date" type="button" aria-label={"Перейти к дате · "+instant.label}
+                    onClick={() => calendar(instant.day)}>{instant.label}</button>
+                : <div className="date">{instant.label}</div>)}
               {!saved && !finding &&
                 marker.current >= 0 &&
                 m.seq > marker.current &&
@@ -2738,6 +2793,11 @@ function Dialog({
                     Список дел
                   </RowBtn>
                 )}
+                {canSchedule && !overLimit && (
+                  <RowBtn icon={CalendarClock} on={() => schedule()}>
+                    Отправить позже
+                  </RowBtn>
+                )}
                 {!saved && !thread && (
                   <RowBtn icon={Paintbrush} on={() => sheet(<RoomAppearance id={id} />)}>
                     Оформление чата
@@ -2779,6 +2839,18 @@ function Dialog({
               mentions.refresh(e.currentTarget);
             }}
             onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) {
+                if (e.altKey) {
+                  e.preventDefault();
+                  if (!e.shiftKey && !viewerVisible()) schedule();
+                  return;
+                }
+                if (e.shiftKey) {
+                  e.preventDefault();
+                  if (!edit && !recording && !upload && !readOnly && !viewerVisible()) send({silent:true});
+                  return;
+                }
+              }
               if (paste.handleUndo(e) || mentions.handleKey(e)) return;
               if (
                 e.key === "ArrowUp" &&
@@ -2812,6 +2884,10 @@ function Dialog({
               }
             }}
           />
+          {canSchedule && !!r.scheduled?.count && (
+            <Btn icon={CalendarClock} label="Запланированные" cls={"planClock" + (r.scheduled.paused ? " held" : "")}
+              on={() => schedule(true)}><span aria-hidden /></Btn>
+          )}
           <Btn
             icon={Smile}
             label="Эмодзи"
@@ -2858,9 +2934,14 @@ function Dialog({
             on={() => send()}
             {...hold((anchor) =>
               sheet(
-                <RowBtn icon={VolumeX} on={() => send({ silent: true })}>
-                  Отправить без звука
-                </RowBtn>,
+                <>
+                  {canSchedule && !overLimit && (
+                    <RowBtn icon={CalendarClock} on={() => schedule()}>Отправить позже</RowBtn>
+                  )}
+                  <RowBtn icon={VolumeX} on={() => send({ silent: true })}>
+                    Отправить без звука
+                  </RowBtn>
+                </>,
                 anchor,
               ),
             )}
@@ -2972,6 +3053,8 @@ function Shortcuts() {
     ...(c.forwardAPI ? [["Переслать сообщение", cmd + " Shift F"]] : []),
     ["Новый опрос", cmd + " Alt P"],
     ["Отправить", "Enter"],
+    ...(c.scheduleAPI ? [["Отправить позже", cmd + " Alt Enter"]] : []),
+    ["Отправить без звука", cmd + " Shift Enter"],
     ["Новая строка", "Shift Enter"],
     ["Отменить или вернуться", "Esc"],
     ["Настройки", cmd + " ,"],
@@ -3407,9 +3490,18 @@ function App() {
     c.alerts.viewing(c.room, thread, !c.room && !page && i === 0);
   }, [c.room, thread, page, i]);
   effect(() => {
-    if (c.me && location.hash === "#link") {
+    if (!c.me) return;
+    const clearInvitation = () => {
+      if (!linking(location.hash)) return;
+      const hint = loginHint(location.hash);
+      const active = c.user(c.me).nick;
       history.replaceState(history.state, "", location.pathname + location.search);
-    }
+      if (hint && active && hint.toLowerCase() !== active.toLowerCase())
+        say("Здесь уже открыт профиль @"+active+". Профиль не изменён.");
+    };
+    clearInvitation();
+    window.addEventListener("hashchange",clearInvitation);
+    return () => window.removeEventListener("hashchange",clearInvitation);
   }, [c.me]);
   const threadState = ref<{seq: number; room: string; restoreAt?: number; target?: JumpTarget; restoreFind?: SearchBookmark}>({seq: 0, room: ""});
   const leaveThread = () => {
@@ -3487,7 +3579,9 @@ function App() {
   const messageLinks = useMessageLinks(go, [i,page,c.room,thread].join(":"), !!modal);
   effect(() => {
     const pop = () => {
-      if (location.hash.startsWith("#m/")) return;
+      // A new invitation fragment is not the browser's Back command.
+      // Opening one should leave the current room, thread and draft intact.
+      if (location.hash.startsWith("#m/") || location.hash==="#link" || location.hash.startsWith("#link/")) return;
       if (backFromMedia() || backFromJump()) return;
       O(null);
       if (threadState.current.target?.via === "global") {
@@ -3657,6 +3751,10 @@ function App() {
             <aside>
               <div className="brand">
                 <Logo />
+                <ScheduledButton open={() => {
+                  c.tip = "";
+                  sheet(<ScheduleOverview close={close} avatar={r => <Avatar room={r} size={40} />} />);
+                }} />
                 <Btn
                   icon={SquarePen}
                   label="Новый чат"

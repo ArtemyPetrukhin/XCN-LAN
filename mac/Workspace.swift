@@ -170,6 +170,7 @@ struct Sidebar: View {
         Text(m.space).lineLimit(1).font(.system(size: 13, weight: .medium)).foregroundStyle(
           Color.muted)
         Spacer()
+        AgendaButton()
         Icon("square.and.pencil", "Новый чат  ⌘N") { m.modal = "new" }.foregroundStyle(
           Color.onAccent
         )

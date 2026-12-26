@@ -249,6 +249,7 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			msgs = syncChanges(t, u, since)
 		}
 		attachLater(t, rooms, u)
+		attachScheduled(t, rooms, u)
 		attachMessagePins(t, rooms, u)
 		devices := s.deviceList(t, u, d.s("id"))
 		// A new application must not replace a code currently being compared.
@@ -278,7 +279,7 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			tickets = append(tickets, ticket)
 		}
 		settings["folders"] = folders(settings["folders"], false)
-		return D{"me": u, "owner": s.owner, "device": d["id"], "settings": settings, "deliveryAPI": 1, "folderAPI": 1, "uploadAPI": 1, "searchAPI": 1, "aroundAPI": 1, "globalSearchAPI": 1, "discussionAPI": 1, "alertAPI": 1, "deviceAPI": 1, "roomPinAPI": 1, "messagePinAPI": 1, "groupAPI": 1, "avatarAPI": 1, "leaveAPI": 1, "forwardAPI": 1, "laterAPI": 1, "messageLinkAPI": 1, "users": users, "rooms": rooms, "messages": msgs, "devices": devices, "tickets": tickets, "cursor": rev, "full": full}
+		return D{"me": u, "owner": s.owner, "device": d["id"], "settings": settings, "scheduleAPI": 1, "serverNow": now(), "deliveryAPI": 1, "folderAPI": 1, "uploadAPI": 1, "searchAPI": 1, "calendarAPI": 1, "aroundAPI": 1, "globalSearchAPI": 1, "discussionAPI": 1, "alertAPI": 1, "deviceAPI": 1, "roomPinAPI": 1, "messagePinAPI": 1, "groupAPI": 1, "avatarAPI": 1, "leaveAPI": 1, "forwardAPI": 1, "laterAPI": 1, "messageLinkAPI": 1, "users": users, "rooms": rooms, "messages": msgs, "devices": devices, "tickets": tickets, "cursor": rev, "full": full}
 	}
 	mem := one(t, "SELECT * FROM members JOIN rooms ON room=id WHERE room=? AND uid=?", r, u)
 	need(mem.s("uid") == u, 403, "Нет доступа к беседе")
@@ -312,6 +313,8 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 		return ok
 	case "groupProfile":
 		return changeGroupProfile(t, mem, a)
+	case "schedule":
+		return s.scheduledCommand(t, a, mem)
 	case "later":
 		return setLater(t, mem, a)
 	case "pin":

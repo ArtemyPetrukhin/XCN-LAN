@@ -7,6 +7,7 @@ import {
 import { QRCodeSVG } from "qrcode.react";
 import { CheckCircle2, Copy, WifiOff, RefreshCw, Clock3 } from "lucide-react";
 import { client as c, subscribe, snapshot } from "./client";
+import { personalLink } from "./loginHint";
 import "./invitation.css";
 
 // Recheck the identity of a disconnected server without sharing the session.
@@ -77,11 +78,26 @@ export function Invitation({
   device = false,
 }: {
   device?: boolean;
-  copyLink: (value: string) => void;
+  copyLink: (value: string, done: () => void) => void;
 }) {
   const { connected, available, loading, retry } = useInvitationStatus();
   const [own, select] = useState(device);
-  const link = location.origin + (own ? "/#link" : "/");
+  const [prefill, allowPrefill] = useState(false);
+  const nick = c.user(c.me).nick || "";
+  const includeNick = own && prefill && nick;
+  const link = own
+    ? personalLink(location.origin, includeNick || "")
+    : location.origin + "/";
+  const [copied, setCopied] = useState<{ link: string }>();
+  useEffect(() => {
+    if (!copied) return;
+    if (copied.link !== link) {
+      setCopied(undefined);
+      return;
+    }
+    const end = window.setTimeout(() => setCopied(undefined), 2300);
+    return () => window.clearTimeout(end);
+  }, [copied, link]);
   const first =
     own && connected ? c.tickets.find((t) => t.link && t.code) : undefined;
   // An expiry or an action on another device must never swap the code
@@ -120,6 +136,7 @@ export function Invitation({
           aria-pressed={!own}
           disabled={busy}
           onClick={() => {
+            allowPrefill(false);
             select(false);
             finish("");
           }}
@@ -209,20 +226,53 @@ export function Invitation({
             role="img"
           />
           <div className="invitationHint">
+            {own && !!nick && (
+              <label className="invitationPersonal">
+                <input
+                  type="checkbox"
+                  checked={prefill}
+                  onChange={(event) => allowPrefill(event.target.checked)}
+                />
+                <span>
+                  Добавить <bdi>@{nick}</bdi> в QR и ссылку
+                </span>
+              </label>
+            )}
             <span>
               {own
-                ? "На втором устройстве в той же сети откройте ссылку или отсканируйте QR. Введите свой ник и сверьте коды."
+                ? includeNick
+                  ? "Ник будет виден в ссылке. Откройте её в той же сети и сверьте коды."
+                  : "На втором устройстве в той же сети откройте ссылку, введите свой ник и сверьте коды."
                 : "В той же сети отсканируйте QR или откройте ссылку в браузере. Сверьте код с организатором."}
             </span>
           </div>
-          <code>{link}</code>
+          <code dir="ltr">
+            {includeNick ? (
+              <>
+                {location.origin}/#link/
+                <wbr />
+                <bdi>{nick}</bdi>
+              </>
+            ) : (
+              link
+            )}
+          </code>
           <button
             type="button"
             className="primary"
-            onClick={() => copyLink(link)}
+            aria-label="Копировать ссылку"
+            onClick={() => copyLink(link, () => setCopied({ link }))}
           >
-            <Copy size={17} />
-            Копировать ссылку
+            {copied?.link === link ? (
+              <CheckCircle2 size={17} />
+            ) : (
+              <Copy size={17} />
+            )}
+            <span aria-live="polite">
+              {copied?.link === link
+                ? "Ссылка скопирована"
+                : "Копировать ссылку"}
+            </span>
           </button>
           {!connected && (
             <div className="invitationStatus" role="status">

@@ -356,8 +356,13 @@ struct Login: View {
   @State var link = false
   @State var recovery = ""
   @State var useCode = false
+  @State private var suggestedNick = ""
   private func discover(_ target: String, expectedNode: String?) {
-    link = JoinAddress(target)?.existing == true
+    let address = JoinAddress(target)
+    let next = address?.suggestedNick ?? ""
+    if nick.isEmpty || nick == suggestedNick { nick = next }
+    suggestedNick = next
+    link = address?.existing == true
     recovery = ""
     useCode = false
     m.discover(target, expectedNode: expectedNode)
@@ -423,6 +428,8 @@ struct Login: View {
               }.disabled(m.submittingJoin).foregroundStyle(m.accent)
             }
             Button(link ? "Новый участник" : "У меня есть профиль") {
+              if link && nick == suggestedNick { nick = "" }
+              else if !link && nick.isEmpty { nick = suggestedNick }
               link.toggle()
               useCode = false
               recovery = ""
@@ -455,7 +462,9 @@ struct Login: View {
         if useCode {
           SecureField("Код восстановления", text: $recovery).field()
         } else {
-          Text("Есть доступ к старому устройству? Подтвердите привязку на нём. Если доступа нет, запросите восстановление у организатора.")
+          Text(!suggestedNick.isEmpty && nick == suggestedNick
+            ? "Проверьте ник из ссылки. Запросите привязку и сверьте коды на двух устройствах."
+            : "Есть доступ к старому устройству? Подтвердите привязку на нём. Если доступа нет, запросите восстановление у организатора.")
             .font(.callout).foregroundStyle(Color.muted).multilineTextAlignment(.center)
         }
       }

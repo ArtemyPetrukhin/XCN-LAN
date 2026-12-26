@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CalendarDays,
   ChevronDown,
   ChevronUp,
   ChevronsDown,
@@ -11,6 +12,7 @@ import {
 } from "lucide-react";
 import { client as c, type Msg, type Room } from "./client";
 import { useResultPosition } from "./resultPosition";
+import { dayRange, dayLabel } from "./DaySearch";
 import "./conversationSearch.css";
 
 export const messageFilters = [
@@ -31,6 +33,7 @@ export type SearchBookmark = {
   query: string;
   author: string;
   kind: string;
+  day?: number;
   trail?: Trail;
   selection: { key: string; seq: number };
 };
@@ -48,6 +51,7 @@ export function useConversationSearch(
   const [author, setAuthor] = useState(restore?.author ?? "");
   const [kind, setKind] = useState(restore?.kind ?? "");
   const [trail, setTrail] = useState<Trail | undefined>(restore?.trail);
+  const [date, setDate] = useState(restore?.day ?? 0);
   const [page, setPage] = useState<Page>();
   const [failure, setFailure] = useState({ key: "", message: "" });
   const [retry, setRetry] = useState(0);
@@ -56,13 +60,18 @@ export function useConversationSearch(
   );
   const supported = c.searchAPI >= 1;
   const saved = room.kind === "saved";
-  const filter = saved ? ["", "media", "files", "links", "pinned"][savedFilter] : kind;
+  const filter = saved
+    ? ["", "media", "files", "links", "pinned"][savedFilter]
+    : kind;
   const term = query.trim();
+  const dated = supported && c.calendarAPI > 0;
+  const day = dated ? date : 0;
   const active = !!(
     term ||
+    day ||
     (supported && (author || filter || (saved && collection)))
   );
-  const criteria = JSON.stringify({
+  const filters = {
     room: room.id,
     query: term,
     ...(supported && {
@@ -71,7 +80,10 @@ export function useConversationSearch(
       ...(saved && { collection }),
       ...(thread > 0 && { thread }),
     }),
-  });
+  };
+  const criteria = JSON.stringify(
+    day ? { ...filters, dateRange: dayRange(day) } : filters,
+  );
   const cursors = trail?.key === criteria ? trail.cursors : [];
   const before = cursors.at(-1) ?? 0;
   const key = criteria + ":" + before;
@@ -183,6 +195,7 @@ export function useConversationSearch(
     setQuery("");
     setKind("");
     setAuthor("");
+    setDate(0);
     setOpened(false);
     setTrail(undefined);
     select({ key: "", seq: 0 });
@@ -216,10 +229,19 @@ export function useConversationSearch(
       query,
       author,
       kind,
+      day,
       trail,
       selection: { key, seq },
     }),
     opened,
+    day,
+    dated,
+    dateScope: JSON.stringify(filters),
+    onDay: (value: number) => {
+      setDate(value);
+      setOpened(true);
+      reset();
+    },
     open: () => setOpened(true),
     close,
     query,
@@ -262,9 +284,11 @@ type SearchState = ReturnType<typeof useConversationSearch>;
 export function SearchControls({
   find: f,
   close,
+  calendar,
 }: {
   find: SearchState;
   close: () => void;
+  calendar: () => void;
 }) {
   const hint = f.saved
     ? "Поиск в избранном"
@@ -300,6 +324,20 @@ export function SearchControls({
             }}
           />
         </label>
+        {f.dated && (
+          <button
+            type="button"
+            className={"dayOpen" + (f.day ? " active" : "")}
+            aria-label={
+              f.day ? "Дата поиска · " + dayLabel(f.day) : "Поиск по дате"
+            }
+            title={f.day ? dayLabel(f.day) : "Поиск по дате"}
+            onClick={calendar}
+          >
+            <CalendarDays size={17} />
+            {f.day ? dayLabel(f.day, true) : null}
+          </button>
+        )}
         {f.canOlder && (
           <button
             className="findPaging"

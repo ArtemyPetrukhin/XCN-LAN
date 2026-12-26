@@ -106,7 +106,9 @@ export function useMessageJump(
       (thread && toChat(trip?.first.via))
     )
       returnToParent();
-    else if (trip?.first.bookmark) returnSearch(trip.first.bookmark);
+    // A calendar jump may stay in this conversation. Only a redirect
+    // into a thread unmounts and therefore has to restore the parent.
+    else if (thread && trip?.first.bookmark) returnSearch(trip.first.bookmark);
     else clear();
   };
   const latest = useRef({ enterThread, dismiss });

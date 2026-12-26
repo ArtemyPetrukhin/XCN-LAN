@@ -214,6 +214,12 @@ func snapshot(src, to string, restoreMode bool) {
 		must(e)
 		clean, e := sql.Open("sqlite3", dest)
 		must(e)
+		var queued int
+		must(clean.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='scheduled'").Scan(&queued))
+		if queued > 0 {
+			_, e = clean.Exec(pauseRestored)
+			must(e)
+		}
 		_, e = clean.Exec(`DELETE FROM devices;
  DROP TABLE IF EXISTS device_names;
  DROP TRIGGER IF EXISTS upload_published;

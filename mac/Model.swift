@@ -43,10 +43,14 @@ import SystemConfiguration
   var photoRequest = UUID()
   @Published var tab = 0
   @Published var panel = ""
+  var scheduling: ScheduleSession?
+  var dateBrowser: DateBrowser?
+  var scheduleOffset: TimeInterval = 0
   var forwarding: ForwardSession?
   var portraitDraft: PortraitDraft?
   var collectionEditor: CollectionSession?
   var uploadReview: UploadReview?
+  @Published var includeNick = false
   var portraitRequest: UUID?
   @Published var modal = "" {
     didSet {
@@ -56,8 +60,17 @@ import SystemConfiguration
         }
         uploadReview = nil
       }
+      if modal != "inviteDevice", includeNick { includeNick = false }
+      if modal != "calendar" {
+        dateBrowser?.cancel()
+        dateBrowser = nil
+      }
       if modal != "portrait" { portraitDraft = nil }
       if modal != "collection" { collectionEditor = nil }
+      if modal != "scheduled" {
+        scheduling?.finish(self)
+        scheduling = nil
+      }
       if modal != "forward" { forwarding = nil }
     }
   }
@@ -1051,7 +1064,10 @@ import SystemConfiguration
     let roster = current.i("rosterVersion")
     let hadCollection = !collection.isEmpty && collections.contains(collection)
     let previousKey = hadCollection ? collectionKeys[collection] : nil
+    scheduleOffset = s.i("serverNow") > 0 ? TimeInterval(s.i("serverNow")) - Date().timeIntervalSince1970 : 0
     state = s
+    if let dateBrowser, !dateBrowser.current(self) { modal = "" }
+    if let scheduling, !scheduling.valid(self) { modal = "" }
     if first && !room.isEmpty { openPhoto() }
     for lost in before.subtracting(rooms.map(\.id)) { clearPhoto(lost) }
     if let key = previousKey, chat(me)["collectionKeys"] != nil {

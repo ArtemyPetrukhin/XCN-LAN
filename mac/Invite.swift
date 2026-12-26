@@ -17,10 +17,13 @@ struct Invite: View {
   var body: some View {
     let check = Check(address: m.base, account: m.me, connected: m.connected, attempt: attempt)
     let own = m.modal == "inviteDevice"
-    let link = check.address + (own ? "/#link" : "/")
+    let nick = m.user(m.me).s("nick")
+    let include = own && m.includeNick && JoinAddress.validNickname(nick)
+    let link = own ? JoinAddress.personal(check.address, nick: include ? nick : "") : check.address + "/"
+    let label = include ? check.address + "/#link/" + nick : link
     let request = m.pendingLink
     let valid = !check.address.isEmpty && (check.connected || verified == check.address)
-    VStack(spacing: 12) {
+    VStack(spacing: own ? 9 : 12) {
       Picker(
         "Назначение ссылки",
         selection: Binding(get: { own }, set: { m.modal = $0 ? "inviteDevice" : "invite" })
@@ -40,18 +43,26 @@ struct Invite: View {
         DeviceApproval(ticket: request).id(request.id)
       } else if valid {
         Image(nsImage: qr(link)).resizable().interpolation(.none)
-          .frame(width: 190, height: 190).padding(26)
+          .frame(width: own ? 165 : 190, height: own ? 165 : 190).padding(own ? 22 : 26)
           .background(.white, in: RoundedRectangle(cornerRadius: 19))
           .accessibilityLabel("QR для входа")
+        if own, JoinAddress.validNickname(nick) {
+          Toggle("Добавить @"+nick+" в QR и ссылку", isOn: $m.includeNick)
+            .toggleStyle(.checkbox).font(.system(size: 13,weight: .medium)).lineLimit(1)
+            .help("Ник будет виден при просмотре QR и ссылки. Вход потребует подтверждения.")
+        }
         Text(
           own
-            ? "На втором устройстве в той же сети откройте ссылку или отсканируйте QR. Введите свой ник и сверьте коды."
+            ? (include
+              ? "Ник будет виден в ссылке. Откройте её в той же сети и сверьте коды."
+              : "На втором устройстве в той же сети откройте ссылку, введите свой ник и сверьте коды.")
             : "В той же сети отсканируйте QR или откройте ссылку в браузере. Сверьте код с организатором."
         )
         .font(.system(size: 13)).foregroundStyle(Color.muted)
         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         VStack(spacing: 9) {
-          Text(link).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+          Text(label).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+            .lineLimit(2).minimumScaleFactor(0.86)
             .multilineTextAlignment(.center)
           Button {
             copyText(link)

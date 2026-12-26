@@ -67,6 +67,7 @@ export type Room = Row & {
   messagePin?: { seq: number; thread: number; count: number; preview: string };
   later?: { seq: number; uid: string; thread: number; preview: string };
   laterVersion?: string;
+  scheduled?: {count:number; paused:number; next:number; version:string};
   groupVersion?: number;
   rosterVersion?: number;
   about?: string;
@@ -159,6 +160,8 @@ class Client {
   groupAPI = 0;
   leaveAPI = 0;
   messageLinkAPI = 0;
+  scheduleAPI = 0;
+  scheduleOffset = 0;
   laterAPI = 0;
   forwardAPI = 0;
   avatarAPI = 0;
@@ -190,6 +193,7 @@ class Client {
   private uploadAPI = 0;
   private deliveries = new Deliveries((op,data) => this.api(op,data));
   searchAPI = 0;
+  calendarAPI = 0;
   aroundAPI = 0;
   globalSearchAPI = 0;
   private cancellations = new Set<string>();
@@ -407,6 +411,11 @@ class Client {
       version: text ? uuid() : this.draftVersions[key],
     });
   }
+  clearSentDraft(source?: {key: string; text: string; version?: string}) {
+    if (!source) return;
+    const active = this.snapshotDraft(source.key,source.text);
+    if (active && active.version === source.version) this.setDraft(source.key,"");
+  }
   clearDrafts() {
     this.edits.clear();
     this.changeCache({ type: "clearDrafts" });
@@ -514,7 +523,7 @@ class Client {
       throw Object.assign(new Error("Сеанс изменился"), { code: 409 });
     const device = this.device,
       g = this.generation,
-      bound = op === "sync" || op === "send" || op === "ack" || op === "delivered",
+      bound = op === "sync" || op === "schedule" || op === "send" || op === "ack" || op === "delivered",
       expected = device || (op === "join" || op === "claim" || op === "cancelJoin" ? "guest" : ""),
       ac = new AbortController(),
       t = setTimeout(() => ac.abort(), 15000);
@@ -693,7 +702,7 @@ class Client {
     this.cancellations.clear();
     this.cancelling.clear();
     this.uploadAPI = this.retryCleanupAt = 0;
-    this.searchAPI = this.aroundAPI = this.globalSearchAPI = 0;
+    this.searchAPI = this.calendarAPI = this.aroundAPI = this.globalSearchAPI = 0;
     if (this.me)
       localAccount(
         this.key,
@@ -718,6 +727,7 @@ class Client {
     this.groupAPI = 0;
     this.leaveAPI = 0;
     this.messageLinkAPI = 0;
+    this.scheduleAPI = this.scheduleOffset = 0;
     this.laterAPI = 0;
     this.forwardAPI = 0;
     this.avatarAPI = 0;
@@ -969,11 +979,14 @@ class Client {
     this.groupAPI = d.groupAPI || 0;
     this.leaveAPI = d.leaveAPI || 0;
     this.messageLinkAPI = d.messageLinkAPI || 0;
+    this.scheduleAPI = d.scheduleAPI || 0;
+    this.scheduleOffset = d.serverNow ? d.serverNow * 1000 - Date.now() : 0;
     this.laterAPI = d.laterAPI || 0;
     this.forwardAPI = d.forwardAPI || 0;
     this.avatarAPI = d.avatarAPI || 0;
     this.uploadAPI = d.uploadAPI || 0;
     this.searchAPI = d.searchAPI || 0;
+    this.calendarAPI = d.calendarAPI || 0;
     this.aroundAPI = d.aroundAPI || 0;
     this.globalSearchAPI = d.globalSearchAPI || 0;
     this.resumeCleanup();

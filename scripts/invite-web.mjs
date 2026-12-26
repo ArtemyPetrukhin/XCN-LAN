@@ -121,6 +121,27 @@ async function run(browser, mobile) {
     await p.waitForTimeout(160);
   }
   await checkLandscape("invitation");
+  const include = modal.getByRole("checkbox", {
+    name: "Добавить @" + nick + " в QR и ссылку",
+  });
+  assert(!(await include.isChecked()));
+  const plainQR = await qr.innerHTML();
+  const personal = link + "/" + nick;
+  await include.check();
+  assert.notEqual(await qr.innerHTML(), plainQR);
+  assert.equal(await code.textContent(), personal);
+  await copy.click();
+  assert.equal(await p.evaluate(() => window.copied), personal);
+  await copy.getByText("Ссылка скопирована").waitFor();
+  assert.equal(await p.locator(".tip").count(), 0);
+  await snap("personal-link");
+  await checkLandscape("personal-link");
+  await button(modal, "Новый участник").click();
+  assert.equal(await code.textContent(), url + "/");
+  assert.equal(await modal.getByRole("checkbox").count(), 0);
+  await button(modal, "Моё устройство").click();
+  assert(!(await include.isChecked()));
+  assert.equal(await qr.innerHTML(), plainQR);
   await copy.click();
   assert.equal(await p.evaluate(() => window.copied), link);
   const probes = [];
@@ -178,6 +199,15 @@ async function run(browser, mobile) {
   await qr.waitFor();
   assert.equal(await code.textContent(), link);
   const another = await create();
+  let joins = 0;
+  another.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/api/v1") &&
+      request.postDataJSON()?.op === "join"
+    )
+      joins++;
+  });
   await another.goto(link);
   const nickField = another.getByPlaceholder("Ник", { exact: true });
   await nickField.waitFor();
@@ -185,8 +215,42 @@ async function run(browser, mobile) {
     await another.getByPlaceholder("Имя", { exact: true }).count(),
     0,
   );
+  assert.equal(await nickField.inputValue(), "");
+  const hint = "Соня_2";
+  await another.goto(link + "/" + encodeURIComponent(hint));
+  await another.getByText(/Проверьте ник из ссылки/).waitFor();
+  assert.equal(await nickField.inputValue(), hint);
+  await button(another, "Новый участник").click();
+  assert.equal(await nickField.inputValue(), "");
+  await button(another, "У меня есть профиль").click();
+  assert.equal(await nickField.inputValue(), hint);
+  await nickField.fill("Ручной_ник");
+  await another.goto(personal);
+  assert.equal(await nickField.inputValue(), "Ручной_ник");
+  await another.reload();
+  await nickField.waitFor();
+  assert.equal(await nickField.inputValue(), nick);
+  await another.screenshot({
+    path: process.env.SHOTS + "/" + device + "-nick-filled.png",
+  });
+  assert.equal(joins, 0);
+  const invalid = await create();
+  for (const value of ["%E0%A4", "abc%2F123", "abc%0A", "a", "a".repeat(33)]) {
+    await invalid.goto(link + "/" + value);
+    await invalid.getByPlaceholder("Имя", { exact: true }).waitFor();
+    assert.equal(
+      await invalid.getByPlaceholder("Ник", { exact: true }).inputValue(),
+      "",
+    );
+  }
+  await invalid.close();
+  console.log(
+    "PASS",
+    device,
+    "personal invitation opt-in, editable Cyrillic, invalid fragments and no implicit join",
+  );
   async function request() {
-    await nickField.fill(nick);
+    if (joins) await nickField.fill(nick);
     await button(another, "Запросить привязку").click();
     const challenge = another.locator(".login .code");
     await challenge.waitFor();
@@ -213,6 +277,24 @@ async function run(browser, mobile) {
   await openGeneral(another);
   assert.equal(new URL(another.url()).hash, "");
   assert.equal((await me.sync()).devices.length, count + 1);
+  const beforeNavigation = joins;
+  await another.locator(".compose textarea").fill("Дописать после обеда");
+  await another.goto(link + "/other_account");
+  await another
+    .locator(".tip")
+    .getByText("Здесь уже открыт профиль @" + nick + ". Профиль не изменён.")
+    .waitFor();
+  assert.equal(new URL(another.url()).hash, "");
+  assert.equal(joins, beforeNavigation);
+  assert.equal(
+    await another.locator(".compose textarea").inputValue(),
+    "Дописать после обеда",
+  );
+  console.log(
+    "PASS",
+    device,
+    "another profile link leaves the signed-in device, chat and draft unchanged",
+  );
   const text = "С нового устройства " + device;
   await another.locator(".compose textarea").fill(text);
   await button(another, "Отправить").click();

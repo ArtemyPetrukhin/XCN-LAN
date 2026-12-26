@@ -21,7 +21,10 @@ try {
         viewport: { width: 375, height: 667 },
       });
       linkPage.setDefaultTimeout(6600);
-      await linkPage.goto(new URL("/#link", participant.url()).href);
+      await linkPage.goto(new URL("/#link/vera", participant.url()).href);
+      const nickField = linkPage.getByPlaceholder("Ник", { exact: true });
+      await nickField.waitFor();
+      assert.equal(await nickField.inputValue(),"vera");
       await linkPage.evaluate(async () => {
         const { node } = await (await fetch("/health")).json();
         const res = await fetch("/api/v1", {
@@ -31,7 +34,7 @@ try {
         });
         if (!res.ok) throw Error("preliminary device request " + res.status);
       });
-      await linkPage.getByPlaceholder("Ник", { exact: true }).fill("vera");
+      assert.equal(await nickField.inputValue(),"vera");
       await linkPage.getByText("Запросить привязку", { exact: true }).click();
       await linkPage.locator(".login .code").waitFor();
       continue;
@@ -48,6 +51,24 @@ try {
       );
       continue;
     }
+    if (line === "PREPARE linked schedule") {
+      const click = (label) =>
+        linkPage.getByRole("button", { name: label, exact: true }).click();
+      await linkPage.locator("aside .chat").getByText("Общий",{exact:true}).click();
+      await click("Запланированные");
+      const panel=linkPage.locator(".schedulePanel");
+      assert.equal(await panel.locator(".planText").innerText(),"Термос у меня, принесу к девяти.");
+      await panel.getByRole("button", {name:"Изменить",exact:true}).click();
+      await panel.getByRole("textbox",{name:"Текст запланированного сообщения"}).fill("К десяти принесу термос");
+      await panel.getByRole("button",{name:"1 час",exact:true}).click();
+      await panel.locator(".planSave").click();
+      await panel.getByText("К десяти принесу термос",{exact:true}).waitFor();
+      await linkPage.goto(new URL("/",participant.url()).href);
+      await linkPage.locator("aside .chat").first().waitFor();
+      console.log("PASS linked WebKit edited scheduled Mac message");
+      continue;
+    }
+
     if (line === "PREPARE linked room pin") {
       const general = linkPage.locator("aside .chat").filter({
         has: linkPage.getByText("Общий", { exact: true }),

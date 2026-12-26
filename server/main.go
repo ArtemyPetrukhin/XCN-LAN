@@ -51,6 +51,7 @@ type Server struct {
 	claimDeliveries         map[string]*claimDelivery
 	attempts                map[string][]int64
 	pollTimer               *time.Timer
+	scheduleTimer           *time.Timer
 	avatarVersions          map[string]string
 	savedTotals             map[string]savedCountSnapshot
 	avatarEpoch             int64
@@ -203,6 +204,7 @@ func (s *Server) init() string {
 	initCollections(t)
 	initThemes(t)
 	initLater(t)
+	initScheduled(t)
 	initGroupProfiles(t)
 	initGroupRosters(t)
 	initForwarding(t)
@@ -210,6 +212,7 @@ func (s *Server) init() string {
 	run(t, "CREATE INDEX IF NOT EXISTS thread_messages ON messages(room,json_extract(body,'$.thread'),seq) WHERE json_extract(body,'$.thread') IS NOT NULL")
 	run(t, "CREATE INDEX IF NOT EXISTS active_threads ON messages(room,seq) WHERE json_extract(body,'$.comments')>0")
 	run(t, "CREATE INDEX IF NOT EXISTS main_messages ON messages(room,seq) WHERE json_extract(body,'$.thread') IS NULL AND json_extract(body,'$.deleted') IS NULL")
+	ensureMessageClock(t)
 	run(t, "CREATE INDEX IF NOT EXISTS poll_deadlines ON messages(json_extract(body,'$.expiresAt')) WHERE "+timedPoll)
 	run(t, "UPDATE members SET role='member' WHERE role='admin' AND room IN (SELECT id FROM rooms WHERE kind='direct')")
 	h := one(t, "SELECT * FROM hub")
@@ -228,6 +231,7 @@ func (s *Server) init() string {
 	// Overdue polls may fire as soon as the timer is created.
 	s.mu.Lock()
 	s.schedulePolls()
+	s.armScheduled()
 	s.mu.Unlock()
 	return key
 }
@@ -312,7 +316,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.cancelUpload(w, r, hash(token), a)
 		return
 	}
-	if a.s("op") == "search" || a.s("op") == "searchAll" || a.s("op") == "around" {
+	if a.s("op") == "search" || a.s("op") == "searchAll" || a.s("op") == "around" || a.s("op") == "calendar" {
 		reply(w, s.readPage(w, r, hash(token), a))
 		return
 	}
@@ -419,6 +423,9 @@ func (s *Server) applyCommand(w http.ResponseWriter, r *http.Request, a D, ip, t
 	}
 	if a.s("op") == "prefs" && a.s("key") == "together" {
 		s.refreshUserPresence(actor)
+	}
+	if a.s("op") == "schedule" && !out.b("same") {
+		s.armScheduled()
 	}
 	if a.s("op") == "send" && a["expiresAt"] != nil {
 		s.schedulePolls()
@@ -641,6 +648,7 @@ func main() {
 	defer s.db.Close()
 	defer s.readers.Close()
 	defer s.stopPollTimer()
+	defer s.stopScheduled()
 	srv := &http.Server{Handler: s, WriteTimeout: 3 * time.Minute, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 3 * time.Minute, IdleTimeout: 65 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	if !s.Pilot {
 		srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}

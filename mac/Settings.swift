@@ -218,7 +218,14 @@ struct Modals: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 15) {
       HStack {
-        Text(title).font(.system(size: 20, weight: .bold)).lineLimit(1)
+        Text(title).font(.system(size: 20, weight: .bold)).lineLimit(1).fixedSize()
+        if m.modal == "calendar", let browser = m.dateBrowser {
+          let summary = browser.summary(m)
+          if !summary.isEmpty {
+            Text(summary).font(.system(size:12, weight:.medium)).foregroundStyle(Color.muted)
+              .lineLimit(1).help(summary)
+          }
+        }
         Spacer()
         Icon("xmark", "Закрыть  Esc") { m.modal = "" }.foregroundStyle(Color.muted)
       }
@@ -260,13 +267,18 @@ struct Modals: View {
           m.modal = ""
         }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       case "poll": PollComposer()
+      case "calendar":
+        if let picker = m.dateBrowser { DaySearchPanel(picker: picker).id(picker.id) }
+      case "agenda": ScheduleOverview()
+      case "scheduled":
+        if let session = m.scheduling { SchedulePanel(session:session).id(session.id) }
       case "tasks": TaskListComposer()
       case "gallery": MediaGallery(room: m.room)
       case "collection":
         if let editor = m.collectionEditor { CollectionEditor(editor).id(editor.id) }
       default: EmptyView()
       }
-    }.padding(22).frame(width: m.modal == "gallery" ? 600 : m.modal == "style" ? 530 : ["poll", "tasks"].contains(m.modal) ? 502 : 448)
+    }.padding(22).frame(width: m.modal == "gallery" ? 600 : m.modal == "style" ? 530 : ["poll", "tasks", "scheduled"].contains(m.modal) ? 502 : 448)
       .background(Color.sidebar, in: RoundedRectangle(cornerRadius: 22))
       .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Color.divider) }
       .compositingGroup().shadow(color: .black.opacity(0.3), radius: 32, y: 12).onExitCommand {
@@ -275,6 +287,9 @@ struct Modals: View {
   }
   var title: String {
     [
+      "calendar": "Поиск по дате",
+      "agenda": "Расписание отправок",
+      "scheduled": m.scheduling?.creating == true ? "Отправить позже" : "Запланированные",
       "invite": "Пригласить в пространство", "inviteDevice": "Подключить устройство", "new": "Новый чат", "group": "Новый чат",
       "attachments": "Вложения", "forward": "Переслать", "leaveGroup": "Выйти из группы?", "groupProfile": "Изменить группу", "style": "Оформление чата", "keys": "Сочетания клавиш", "info": m.canEditGroup(m.current) || !m.current.s("tone").isEmpty || !m.current.s("about").isEmpty ? "О группе" : m.title(m.current),
       "portrait": "Фото профиля", "gallery": "Вложения", "stickers": "Стикеры", "rain": "Текст с дождём",
