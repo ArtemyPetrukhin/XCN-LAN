@@ -2,9 +2,11 @@
 
 Мессенджер для своей компании в одной локальной сети. Один Mac запускает приложение, сервер и веб-версию. Остальные входят по QR-коду или ссылке в браузере на iPhone и компьютере. Организатор подтверждает новых участников.
 
-**[Скачать DMG для Mac](https://github.com/ArtemyPetrukhin/XCN-LAN/releases/download/v1.4.0/XCN-LAN.dmg)** · [Запуск дома](dist/START-RU.md) · [Протокол](shared/API.md) · [Проверки](docs/REPORT.md) · [Изменения в 1.4](STATUS.md)
+**[Скачать для Mac · ZIP с DMG](https://github.com/ArtemyPetrukhin/XCN-LAN/archive/refs/heads/macOS-1.4.0.zip)** · [Запуск дома](dist/START-RU.md) · [Протокол](shared/API.md) · [Проверки](docs/REPORT.md) · [Изменения в 1.4](STATUS.md)
 
-Сборка 1.4 для тестирования на macOS 14+. Внутри есть код для Apple Silicon и Intel. Запуск проверен на Apple Silicon. У приложения локальная подпись, без Developer ID и нотариализации. Перед запуском проверьте [контрольную сумму релиза](https://github.com/ArtemyPetrukhin/XCN-LAN/releases/tag/v1.4.0).
+Распакуйте ZIP и откройте **XCN-LAN.dmg**. Оставьте все файлы `.dmgpart` в той же папке. macOS подключит их автоматически.
+
+Сборка 1.4 для тестирования на macOS 14+. Внутри есть код для Apple Silicon и Intel. Запуск проверен на Apple Silicon. У приложения локальная подпись, без Developer ID и нотариализации. Перед запуском проверьте [контрольные суммы частей](https://github.com/ArtemyPetrukhin/XCN-LAN/blob/macOS-1.4.0/SHA256SUMS).
 
 [![Веб-версия ХСН с темой «Атлас». Участники распределяют вещи для поездки](docs/preview/atlas-chat.jpg)](docs/preview/atlas-chat.jpg)
 
