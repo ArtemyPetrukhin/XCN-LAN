@@ -17,7 +17,9 @@ export function JoinChallenge({
   back: () => void;
 }) {
   const { key, code, assisted, canCancel } = ticket;
-  const [attempt] = useState(() => (uuid() + uuid()).replaceAll("-", ""));
+  const [attempt] = useState(
+    () => ticket.attempt || (uuid() + uuid()).replaceAll("-", ""),
+  );
   const end = useRef(Date.now() + 1000 * (ticket.expiresIn || 180));
   const [left, tick] = useState(() => remaining(end.current));
   const [phase, show] = useState<
@@ -113,36 +115,63 @@ export function JoinChallenge({
         void withdraw();
         return;
       }
-      timer = window.setTimeout(poll, 1300);
+      timer = window.setTimeout(
+        poll,
+        ticket.durable ? (document.hidden ? 30000 : 3800) : 1300,
+      );
     };
-    timer = window.setTimeout(poll, 1300);
+    const wake = () => {
+      if (!document.hidden && !checking && !stopping) {
+        clearTimeout(timer);
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", wake);
+    timer = window.setTimeout(poll, ticket.auto || ticket.durable ? 10 : 1300);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", wake);
       window.clearTimeout(timer);
       window.clearInterval(clock);
     };
-  }, [key, canCancel, attempt]);
+  }, [key, canCancel, attempt, ticket.auto, ticket.durable]);
   return (
     <>
-      <div className="code">{code}</div>
-      <span className="joinClock" role="timer">
-        <Clock3 size={15} aria-hidden />
-        Код действует ещё {Math.floor(left / 60)}:
-        {String(left % 60).padStart(2, "0")}
-      </span>
-      {assisted ? (
-        <p>
-          Лично покажите код организатору. Он введёт его на своём Mac. После
-          входа остальные сеансы завершатся.
-        </p>
+      {ticket.auto ? (
+        <p role="status">Проверяем доступ…</p>
       ) : (
-        <p>
-          {personal
-            ? "Подтвердите привязку на своём устройстве."
-            : "Попросите организатора подтвердить вход."}
-        </p>
+        <>
+          <div className="code">{code}</div>
+          <span className="joinClock" role="timer">
+            <Clock3 size={15} aria-hidden />
+            {ticket.durable ? "Заявка действует ещё " : "Код действует ещё "}
+            {left >= 3600 ? Math.floor(left / 3600) + " ч " : ""}
+            {Math.floor((left % 3600) / 60)}:
+            {String(left % 60).padStart(2, "0")}
+          </span>
+          {ticket.durable ? (
+            <p>
+              {ticket.saved
+                ? "Можно закрыть страницу и вернуться в этом браузере. После одобрения чат откроется автоматически."
+                : "Оставьте эту страницу открытой до одобрения. Браузер не разрешил сохранить заявку."}{" "}
+              Сверьте код с владельцем.
+            </p>
+          ) : assisted ? (
+            <p>
+              {c.hosted
+                ? "Назовите код владельцу лично. После входа прежние сеансы и ключи будут отозваны."
+                : "Лично покажите код организатору. Он введёт его на своём Mac. После входа остальные сеансы завершатся."}
+            </p>
+          ) : (
+            <p>
+              {personal
+                ? "Подтвердите привязку на своём устройстве."
+                : "Попросите организатора подтвердить вход."}
+            </p>
+          )}
+          {!link && <strong>Хрен кто зайдёт без спроса.</strong>}
+        </>
       )}
-      {!link && <strong>Хрен кто зайдёт без спроса.</strong>}
       {!canCancel && (
         <p className="linkHelp">
           На этом сервере заявка останется до истечения срока кода.

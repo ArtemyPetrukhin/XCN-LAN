@@ -59,6 +59,11 @@ func loadStickerLabels() map[string]string {
 func (s *Server) command(t *sql.Tx, a, d D) D {
 	op, u, r, n := a.s("op"), d.s("uid"), a.s("room"), a.i("seq")
 	ok := D{"ok": true}
+	if s.hosted != nil {
+		if result := s.hostedCommand(t, a, d); result != nil {
+			return result
+		}
+	}
 	switch op {
 	case "approve", "deny":
 		for _, q := range s.pending {
@@ -95,6 +100,9 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 		return ok
 	case "revokeOthers":
 		count := revokeOthers(t, u, d.s("id"), a)
+		if s.hosted != nil {
+			run(t, "DELETE FROM access_requests WHERE recipient=? AND kind='link'", u)
+		}
 		return D{"ok": true, "count": count}
 	case "revoke":
 		cond := " AND uid=?"
@@ -279,7 +287,14 @@ func (s *Server) command(t *sql.Tx, a, d D) D {
 			tickets = append(tickets, ticket)
 		}
 		settings["folders"] = folders(settings["folders"], false)
-		return D{"me": u, "owner": s.owner, "device": d["id"], "settings": settings, "scheduleAPI": 1, "serverNow": now(), "deliveryAPI": 1, "folderAPI": 1, "uploadAPI": 1, "searchAPI": 1, "calendarAPI": 1, "aroundAPI": 1, "globalSearchAPI": 1, "discussionAPI": 1, "alertAPI": 1, "deviceAPI": 1, "roomPinAPI": 1, "messagePinAPI": 1, "groupAPI": 1, "avatarAPI": 1, "leaveAPI": 1, "forwardAPI": 1, "laterAPI": 1, "messageLinkAPI": 1, "users": users, "rooms": rooms, "messages": msgs, "devices": devices, "tickets": tickets, "cursor": rev, "full": full}
+		if s.hosted != nil {
+			tickets = s.hostedTickets(t, u)
+		}
+		result := D{"me": u, "owner": s.owner, "device": d["id"], "settings": settings, "scheduleAPI": 1, "serverNow": now(), "deliveryAPI": 1, "folderAPI": 1, "uploadAPI": 1, "searchAPI": 1, "calendarAPI": 1, "aroundAPI": 1, "globalSearchAPI": 1, "discussionAPI": 1, "alertAPI": 1, "deviceAPI": 1, "roomPinAPI": 1, "messagePinAPI": 1, "groupAPI": 1, "avatarAPI": 1, "leaveAPI": 1, "forwardAPI": 1, "laterAPI": 1, "messageLinkAPI": 1, "users": users, "rooms": rooms, "messages": msgs, "devices": devices, "tickets": tickets, "cursor": rev, "full": full}
+		if s.hosted != nil {
+			s.accessPanel(t, u, result)
+		}
+		return result
 	}
 	mem := one(t, "SELECT * FROM members JOIN rooms ON room=id WHERE room=? AND uid=?", r, u)
 	need(mem.s("uid") == u, 403, "Нет доступа к беседе")

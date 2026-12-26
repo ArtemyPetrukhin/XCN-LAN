@@ -6,6 +6,7 @@ import { Uploads } from "./uploads";
 import { Deliveries } from "./deliveries";
 import { messageBody } from "./messageText";
 import { localAccount, restoreFailure, type Change } from "./accountCache";
+import { forgetEntry, forgetRequest } from "./entryLinks";
 export type Row = Record<string, any>;
 
 // Some WebKit failures (bad JSON, network interruption, timed-out fetch)
@@ -173,6 +174,9 @@ class Client {
   me = "";
   room = "";
   owner = "";
+  hosted = false;
+  invites: Row[] = [];
+  passkeys: Row[] = [];
   cursor = 0;
   historyGeneration = 0;
   login = false;
@@ -524,7 +528,7 @@ class Client {
     const device = this.device,
       g = this.generation,
       bound = op === "sync" || op === "schedule" || op === "send" || op === "ack" || op === "delivered",
-      expected = device || (op === "join" || op === "claim" || op === "cancelJoin" ? "guest" : ""),
+      expected = device || (op === "join" || op === "claim" || op === "cancelJoin" || op === "keyLogin" || op === "verifyKey" ? "guest" : ""),
       ac = new AbortController(),
       t = setTimeout(() => ac.abort(), 15000);
     const abort = () => ac.abort();
@@ -750,6 +754,7 @@ class Client {
     this.devices = [];
     this.rooms = [];
     this.tickets = [];
+    this.passkeys = this.invites = [];
     this.queue = [];
     this.drafts = {};
     this.draftVersions = {};
@@ -838,6 +843,7 @@ class Client {
         update();
         return;
       }
+      this.hosted = h.hosted === true;
       this.space = h.space;
       this.node = h.node;
       const data = await this.api("sync", {
@@ -847,6 +853,7 @@ class Client {
       await this.loadCache(this.node + ":" + data.me, data.device, !this.me);
       if (g !== this.generation) return;
       this.login = false;
+      if (this.hosted) {forgetRequest(this.node);forgetEntry()}
       if (data.full) this.reset = false;
       this.retryCleanupAt = 0;
       this.merge(data);
@@ -972,6 +979,8 @@ class Client {
       "rooms",
     ] as const)
       (this as Row)[k] = d[k];
+    this.invites = d.invites || [];
+    this.passkeys = d.passkeys || [];
     this.alertAPI = d.alertAPI || 0;
     this.deviceAPI = d.deviceAPI || 0;
     this.roomPinAPI = d.roomPinAPI || 0;

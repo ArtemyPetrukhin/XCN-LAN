@@ -504,8 +504,7 @@ export function Scheduled({
                 <span />
               </button>
               <p className="planHint">
-                Время местное. Если Mac организатора выключен, сообщение уйдёт
-                после запуска.
+                {c.hosted ? "Время местное. Если сервер спит, сообщение уйдёт при следующем подключении." : "Время местное. Если Mac организатора выключен, сообщение уйдёт после запуска."}
               </p>
               {existing && paused(existing) && (
                 <p role="status">{paused(existing)}</p>

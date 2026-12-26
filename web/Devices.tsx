@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { client as c, say, subscribe, snapshot, type Row } from "./client";
+import {KeySettings} from "./HostedLogin";
 import "./devices.css";
 
 type Props = {
@@ -321,7 +322,7 @@ export function Devices(actions: Props) {
       "Завершить другие сеансы?",
       "Отключатся ваши устройства (" +
         ids.length +
-        "). Текущий сеанс и Mac с сервером останутся в сети. Ожидающие запросы привязки нужно будет отправить заново.",
+        (c.hosted ? "). Этот сеанс и ключи входа останутся активными. Ожидающие запросы привязки будут отменены." : "). Текущий сеанс и Mac с сервером останутся в сети. Ожидающие запросы привязки нужно будет отправить заново."),
       "Отключить",
       async () => {
         const result = await c.action("revokeOthers", { ids });
@@ -339,6 +340,7 @@ export function Devices(actions: Props) {
         <ArrowRight size={17} />
       </button>
       <p>Отсканируйте QR-код на втором устройстве и сверьте коды.</p>
+      {c.hosted&&<KeySettings confirm={actions.confirm}/>}
       <h3>Это устройство</h3>
       {rows(current)}
       {!!rest.length && (

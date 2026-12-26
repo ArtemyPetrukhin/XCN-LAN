@@ -1,0 +1,286 @@
+/* Public entry and the private admission queue use the selected chat palette. */
+.login.hostedLogin {
+  background:
+    radial-gradient(
+      ellipse at 54% 32%,
+      color-mix(in srgb, var(--accent) 8%, transparent),
+      transparent 62%
+    ),
+    var(--canvas);
+  padding: clamp(14px, 4dvh, 42px) 18px;
+}
+.login.hostedLogin form {
+  gap: 12px;
+  width: min(412px, 100%);
+  padding: clamp(21px, 4vw, 34px);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 30px;
+  background: color-mix(in srgb, var(--sidebar) 84%, transparent);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 22px 66px #0002;
+}
+.login.hostedLogin .logo {
+  width: 172px;
+  margin: 0 auto 8px;
+}
+.accessBadge,
+.accessTitle,
+.accessActions,
+.accessLinks,
+.shareLink,
+.accessRecord,
+.notice.accessNotice button,
+.notice.keyHint,
+.notice.keyHint button,
+.login.hostedLogin form :is(.primary, .secondary) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+}
+.accessBadge {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--accent);
+  align-self: center;
+}
+.login.hostedLogin h1 {
+  font-size: clamp(21px, 5vw, 26px);
+  margin: 0;
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.login.hostedLogin p,
+.hostInvitations p,
+.accessQueue p,
+.accessRecord small,
+.ticketRow small,
+.accessMotto {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--secondary);
+  text-wrap: pretty;
+}
+.login.hostedLogin .accessHelp {
+  margin: 0 2px 7px;
+}
+.login.hostedLogin label {
+  min-height: 49px;
+  border-radius: 15px;
+  border: var(--edge);
+  background: color-mix(in srgb, var(--selected) 65%, transparent);
+  color: var(--secondary);
+}
+.login.hostedLogin input {
+  font-size: 16px;
+  color: var(--text);
+}
+.login.hostedLogin form :is(.primary, .secondary) {
+  border-radius: 15px;
+  margin-top: 1px;
+  font-size: 15px;
+  min-height: 48px;
+}
+.login.hostedLogin form .switchMethod {
+  font-size: 14px;
+  font-weight: 550;
+  margin: -4px 0;
+}
+.accessLinks {
+  gap: 18px;
+}
+.accessLinks button,
+.login.hostedLogin form .accessLinks button {
+  font-size: 13px;
+  color: var(--accent);
+  min-height: 34px;
+  margin: 0;
+  padding: 4px 0;
+}
+.accessMotto {
+  padding-top: 13px;
+  border-top: var(--edge);
+  font-size: 12px;
+}
+.accessError,
+.accessQueue p.accessError {
+  font-size: 13px;
+  color: var(--danger);
+  line-height: 1.4;
+}
+.notice.keyHint,
+.notice.accessNotice {
+  background: var(--sidebar);
+  padding: 2px 8px;
+  border-bottom: var(--edge);
+  flex-shrink: 0;
+}
+.notice.accessNotice button,
+.notice.keyHint button {
+  margin: auto;
+  font-size: 13px;
+  min-height: 36px;
+  font-weight: 530;
+}
+.notice.keyHint button:not(.offerKey) {
+  color: var(--secondary);
+  margin: 0;
+}
+.notice.keyHint .offerKey {
+  font-size: clamp(11px, 3.25vw, 13px);
+  margin-right: auto;
+}
+.notice.keyHint svg {
+  flex: none;
+}
+.brand .icon[aria-label="Пригласить друга"] {
+  margin-left: auto;
+  background: transparent;
+  color: var(--accent);
+  flex: none;
+}
+.brand .icon[aria-label="Пригласить друга"]:hover {
+  background: var(--tint);
+}
+.hostInvitations,
+.accessQueue,
+.accessCard,
+.ticketRow,
+.activeInvitations {
+  display: grid;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+}
+.hostInvitations,
+.accessQueue {
+  grid-template-columns: minmax(0, 1fr);
+}
+.accessCard,
+.ticketRow {
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: var(--edge);
+  gap: 10px;
+}
+.accessCard:first-child {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.accessTitle {
+  justify-content: flex-start;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.accessTitle svg,
+.ticketRow > strong {
+  color: var(--accent);
+}
+.invitation .accessCard input,
+.ticketRow input {
+  width: 100%;
+  padding: 12px;
+  border-radius: 12px;
+  border: var(--edge);
+  background: var(--sidebar);
+  color: var(--text);
+  font-size: 16px;
+}
+.invitation .accessCard :is(.primary, .secondary),
+.ticketRow :is(.primary, .secondary) {
+  font-size: 14px;
+  min-height: 44px;
+  border-radius: 13px;
+  margin: 0;
+}
+.invitation .accessCard .shareNative {
+  flex: 0 0 44px;
+  width: 44px;
+  padding: 0;
+}
+.accessCard .qr {
+  margin: 0 auto;
+}
+.activeInvitations {
+  font-size: 14px;
+  padding: 4px 3px;
+  gap: 6px;
+}
+.accessRecord {
+  padding: 6px 0;
+  gap: 8px;
+  border-bottom: var(--edge);
+  font-size: 14px;
+}
+.accessRecord span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.accessRecord small {
+  display: block;
+  font-size: 12px;
+}
+.accessRecord button {
+  min-width: 36px;
+  min-height: 38px;
+  color: var(--danger);
+  padding: 6px;
+  font-size: 13px;
+}
+.accessRecord .revoke + button {
+  color: var(--secondary);
+}
+.ticketRow {
+  overflow-wrap: anywhere;
+}
+.accessQueue h2 {
+  margin: 0 0 6px;
+}
+.compareCode {
+  font:
+    600 23px/1.2 ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  text-align: center;
+  background: var(--sidebar);
+  border-radius: 12px;
+  padding: 13px 5px;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.accessActions button {
+  flex: 1;
+  padding: 5px 10px;
+}
+@container login-space (max-width:390px) or (max-height:710px) {
+  .login.hostedLogin form {
+    padding: 20px;
+    gap: 10px;
+    border-radius: 24px;
+  }
+  .login.hostedLogin .logo {
+    width: 140px;
+    margin-bottom: 4px;
+  }
+  .login.hostedLogin label {
+    min-height: 46px;
+  }
+  .login.hostedLogin .accessHelp {
+    margin: 0 0 3px;
+  }
+}
+@container login-space (max-height:570px) {
+  .login.hostedLogin form {
+    gap: 8px;
+    padding-block: 13px;
+  }
+  .login.hostedLogin .logo {
+    width: 108px;
+  }
+  .login.hostedLogin .accessMotto {
+    display: none;
+  }
+}

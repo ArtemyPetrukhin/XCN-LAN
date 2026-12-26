@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -64,6 +63,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, key string) {
 	name := filenameBad.ReplaceAllString(filepath.Base(r.URL.Query().Get("name")), "_")
 	need(len(name) > 0 && name != "." && name != ".." && len(name) < 500, 400, "Проверьте имя файла")
 	need(r.ContentLength <= limit, 413, "Максимум 50 МБ")
+	release := s.reserveFile(r.ContentLength)
+	defer release()
 	fid := id(24)
 	path := filepath.Join(s.Dir, "files", fid)
 	f, e := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
@@ -94,7 +95,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, key string) {
 		typ = "image/heic"
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		exec.CommandContext(ctx, "/usr/bin/sips", "-s", "format", "jpeg", "-Z", "1600", path, "--out", path+".jpg").Run()
+		convertHEIC(ctx,path)
 	}
 	typ = audioMIME(typ, name, strings.HasPrefix(r.Header.Get("Content-Type"), "audio/"))
 	t, e := s.db.Begin()

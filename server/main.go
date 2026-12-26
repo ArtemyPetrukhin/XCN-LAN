@@ -41,6 +41,7 @@ type Config struct {
 }
 type Server struct {
 	Config
+	hosted                  *hostedSpace
 	db                      *sql.DB
 	readers                 *sql.DB
 	net                     *net.IPNet
@@ -195,6 +196,9 @@ func (s *Server) init() string {
 		run(t, "INSERT INTO hub VALUES(?,?,?,1)", uuid(), s.Space, owner)
 	}
 	need(one(t, "PRAGMA user_version").i("user_version") == 1, 409, "Несовместимая версия базы")
+	if s.hosted != nil {
+		initHosting(t, s.Create)
+	}
 	initThreadReads(t)
 	unfinished := initUploads(t)
 	migrateDeviceNames(t)
@@ -220,7 +224,10 @@ func (s *Server) init() string {
 	s.owner = h.s("owner")
 	s.Space = h.s("name")
 	run(t, "DELETE FROM devices WHERE host=1 OR expires<=?", now())
-	key := device(t, s.owner, "Mac · организатор", true)
+	key := ""
+	if s.hosted == nil {
+		key = device(t, s.owner, "Mac · организатор", true)
+	}
 	must(t.Commit())
 	s.readers = openDB(path)
 	s.readers.SetMaxOpenConns(2)
@@ -270,9 +277,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+"; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	need(s.net.Contains(net.ParseIP(ip)) && s.hosts(r), 403, "Адрес не разрешён")
+	if s.hosted != nil {
+		if r.URL.Path == "/readyz" && (r.Method == "GET" || r.Method == "HEAD") {
+			if s.db.PingContext(r.Context()) != nil {
+				w.WriteHeader(503)
+				return
+			}
+			w.WriteHeader(200)
+			return
+		}
+		ip = s.hosted.proxyRequest(w, r)
+	} else {
+		need(s.net.Contains(net.ParseIP(ip)) && s.hosts(r), 403, "Адрес не разрешён")
+	}
+	connect := "wss://" + r.Host
+	if s.Pilot {
+		connect += " ws://" + r.Host
+	}
+	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' "+connect+"; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
 	scheme := "http"
 	if !s.Pilot {
 		scheme = "https"
@@ -281,7 +304,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	need(origin == "" || strings.EqualFold(origin, scheme+"://"+r.Host), 403, "Другой источник")
 	p := r.URL.Path
 	if p == "/health" {
-		reply(w, D{"node": s.node, "space": s.Space, "assisted": true, "version": 1, "pilot": s.Pilot})
+		reply(w, D{"node": s.node, "space": s.Space, "assisted": true, "version": 1, "pilot": s.Pilot, "hosted": s.hosted != nil})
 		return
 	}
 	if p != "/ws" && !strings.HasPrefix(p, "/api/") {
@@ -291,7 +314,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	native := token != ""
 	if !native {
-		if c, e := r.Cookie("xcn_" + s.node); e == nil {
+		if c, e := r.Cookie(s.cookieName()); e == nil {
 			token = c.Value
 		}
 	}
@@ -337,6 +360,9 @@ func (s *Server) applyCommand(w http.ResponseWriter, r *http.Request, a D, ip, t
 		}
 		// A pending request has its own bearer key. No session cookies or
 		// persistent state are modified, even if another tab signed in.
+		if s.hosted != nil {
+			return s.cancelHosted(a.s("key"))
+		}
 		return s.withdraw(a.s("key"))
 	}
 	t, e := s.db.Begin()
@@ -348,13 +374,13 @@ func (s *Server) applyCommand(w http.ResponseWriter, r *http.Request, a D, ip, t
 	var links forwardFiles
 	var targets audience
 	var deadline int64
-	if a.s("op") == "join" || a.s("op") == "claim" {
+	if a.s("op") == "join" || a.s("op") == "claim" || (s.hosted != nil && guestPasskey(a.s("op"))) {
 		// A login form left open in another tab must not replace an active
 		// session that was established while the form was in the background.
-		if token != "" && (issued != nil || r.Header.Get("X-XCN-Device") == "guest") && (issued == nil || issued.sessionHash != hash(token)) {
+		if token != "" && (s.hosted != nil || issued != nil || r.Header.Get("X-XCN-Device") == "guest") && (issued == nil || issued.sessionHash != hash(token)) {
 			active := one(t, "SELECT id FROM devices WHERE secret=? AND expires>?", hash(token), now())
 			if active.s("id") != "" {
-				if issued != nil {
+				if issued != nil || s.hosted != nil {
 					w.Header().Set("X-XCN-Session", "changed")
 					panic(Fault{401, "В другой вкладке сменился профиль"})
 				}
@@ -363,6 +389,8 @@ func (s *Server) applyCommand(w http.ResponseWriter, r *http.Request, a D, ip, t
 		}
 		if issued != nil {
 			out, fresh = issued.retry(t, token)
+		} else if s.hosted != nil {
+			out, fresh, deadline = s.hostedEntry(t, a, ip, sessionLabel(r))
 		} else {
 			if q := s.pending[a.s("key")]; receiptID != "" && q != nil {
 				deadline = q.Exp
@@ -392,11 +420,21 @@ func (s *Server) applyCommand(w http.ResponseWriter, r *http.Request, a D, ip, t
 		targets = nil
 	}
 	if a.s("op") == "join" {
-		if q := s.pending[out.s("key")]; q != nil {
+		if s.hosted != nil {
+			targets = audience{}
+			if target := out.s("_notify"); target != "" {
+				targets[target] = true
+			}
+			delete(out, "_notify")
+		} else if q := s.pending[out.s("key")]; q != nil {
 			targets = audience{q.Target: true}
 		}
 	}
 	must(t.Commit())
+	if reason := out.s("_denied"); reason != "" {
+		s.notifyChanges(targets)
+		panic(Fault{403, reason})
+	}
 	if fresh != "" && receiptID != "" {
 		if issued != nil {
 			issued.sessionHash = hash(fresh)
@@ -434,13 +472,13 @@ func (s *Server) applyCommand(w http.ResponseWriter, r *http.Request, a D, ip, t
 		if r.Header.Get("X-Client") == "mac" && r.Header.Get("Origin") == "" {
 			out["token"] = fresh
 		} else {
-			http.SetCookie(w, &http.Cookie{Name: "xcn_" + s.node, Value: fresh, Path: "/", HttpOnly: true, Secure: !s.Pilot, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
+			http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: fresh, Path: "/", HttpOnly: true, Secure: !s.Pilot, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
 		}
 	}
 	if a.s("op") == "logout" && !native {
-		http.SetCookie(w, &http.Cookie{Name: "xcn_" + s.node, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: !s.Pilot})
+		http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: !s.Pilot})
 	}
-	if a.s("op") == "revokeOthers" {
+	if a.s("op") == "revokeOthers" && s.hosted == nil {
 		// An already approved, unclaimed device must not be able to
 		// undo the user's explicit request to close all other sessions.
 		for key, q := range s.pending {
@@ -587,6 +625,10 @@ func main() {
 		}
 	}()
 	syscall.Umask(0077)
+	if len(os.Args) == 2 && os.Args[1] == "serve" {
+		serveHosted()
+		return
+	}
 	in := bufio.NewReader(os.Stdin)
 	line, e := in.ReadBytes('\n')
 	must(e)

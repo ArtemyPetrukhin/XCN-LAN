@@ -19,7 +19,9 @@ func changesFor(t *sql.Tx, a, out D, actor string) audience {
 		// Pending claims leave the authenticated clients' views unchanged.
 		// Completion is handled separately after the transaction commits.
 		return audience{}
-	case "later", "roomPin", "archive", "alerts", "mute", "manageCollection", "collection", "themeLibrary", "folder", "deviceName", "save", "recovery":
+	case "keyLogin":
+		return audience{}
+	case "createInvite", "revokeInvite", "registerKey", "finishKey", "deleteKey", "approve", "deny", "later", "roomPin", "archive", "alerts", "mute", "manageCollection", "collection", "themeLibrary", "folder", "deviceName", "save", "recovery":
 		return audience{actor: true}
 	case "prefs":
 		if a.s("key") == "avatar" {

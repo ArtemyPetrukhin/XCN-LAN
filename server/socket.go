@@ -62,7 +62,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, key string) {
 	s.mu.Lock()
 	// A revocation can commit while the WebSocket handshake is in progress.
 	// Check again under the same lock used for registering and revoking peers.
-	if s.active(key) != uid {
+	if (s.hosted != nil && len(s.peers) >= 256) || s.active(key) != uid {
 		s.mu.Unlock()
 		ws.Close()
 		return

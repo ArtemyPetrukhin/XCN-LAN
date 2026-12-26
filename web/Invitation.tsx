@@ -8,6 +8,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { CheckCircle2, Copy, WifiOff, RefreshCw, Clock3 } from "lucide-react";
 import { client as c, subscribe, snapshot } from "./client";
 import { personalLink } from "./loginHint";
+import { HostedInvites } from "./HostedAccess";
 import "./invitation.css";
 
 // Recheck the identity of a disconnected server without sharing the session.
@@ -214,7 +215,7 @@ export function Invitation({
             Отклонить запрос
           </button>
         </>
-      ) : available ? (
+      ) : c.hosted && c.me===c.owner && !own ? <HostedInvites copy={copyLink}/> : available ? (
         <>
           <QRCodeSVG
             className="qr"
@@ -239,7 +240,7 @@ export function Invitation({
               </label>
             )}
             <span>
-              {own
+              {c.hosted ? (own ? (includeNick?"В ссылке виден ник. Сверьте коды на обоих устройствах.":"Откройте ссылку на втором устройстве, введите свой ник и сверьте коды.") : "Отправьте эту ссылку другу. Владелец чата получит заявку на вход.") : own
                 ? includeNick
                   ? "Ник будет виден в ссылке. Откройте её в той же сети и сверьте коды."
                   : "На втором устройстве в той же сети откройте ссылку, введите свой ник и сверьте коды."
@@ -291,8 +292,7 @@ export function Invitation({
           <div className="invitationHint" role="status">
             <strong>Не удалось проверить адрес</strong>
             <span>
-              Проверьте, запущен ли сервер на Mac и подключены ли оба устройства
-              к одной сети.
+              {c.hosted?"Проверьте подключение к интернету.":"Проверьте, запущен ли сервер на Mac и подключены ли оба устройства к одной сети."}
             </span>
           </div>
           <button type="button" className="secondary" onClick={retry}>

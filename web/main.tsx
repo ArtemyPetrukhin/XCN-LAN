@@ -75,6 +75,7 @@ import {
   Bell,
   Archive,
   Users,
+  UserRoundPlus,
   User,
   Shield,
   Paintbrush,
@@ -100,6 +101,9 @@ import {
 } from "lucide-react";
 import { loginHint, linking } from "./loginHint";
 import { Invitation } from "./Invitation";
+import { HostedLogin } from "./HostedLogin";
+import { AccessQueue,KeyHint } from "./HostedAccess";
+import { captureEntry,forgetEntry } from "./entryLinks";
 import { MessageAlert, RoomAlerts } from "./MessageAlerts";
 import {
   client as c,
@@ -469,6 +473,7 @@ function Login() {
     window.addEventListener("hashchange", useLink);
     return () => window.removeEventListener("hashchange", useLink);
   }, [q, busy]);
+  if (c.hosted && c.space && c.login && !c.sessionChanged) return <HostedLogin logo={<Logo/>}/>;
   if (c.sessionChanged)
     return (
       <div className="login">
@@ -3192,7 +3197,7 @@ function SettingsList({ page }: { page: string }) {
           cls={page === String(i) ? "selected" : ""}
           on={() => (i === 4 ? tab(2) : tab(3, String(i)))}
         >
-          {x}
+          {i===7&&c.hosted?"Приглашения и сеть":x}
         </RowBtn>
       ))}
     </>
@@ -3223,7 +3228,7 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
     <div className="detail scroll">
       <h2>
         <Btn icon={ChevronLeft} label="Назад" on={back} />
-        {prefs[+page][0]}
+        {page==="7"&&c.hosted?"Приглашения и сеть":prefs[+page][0]}
       </h2>
       {page === "0" && (
         <>
@@ -3280,7 +3285,7 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
             on={() => {
               confirmAction(
                 "Выйти из профиля?",
-                "Черновики и очередь на этом устройстве будут удалены. Незавершённые загрузки отменятся. Перед выходом с последнего устройства сохраните код в разделе «Устройства». Без кода потребуется личная проверка у организатора.",
+                c.hosted ? "Черновики и очередь на этом устройстве будут удалены. Для следующего входа сохраните ключ в разделе «Устройства» или оставьте открытым ещё один сеанс." : "Черновики и очередь на этом устройстве будут удалены. Незавершённые загрузки отменятся. Перед выходом с последнего устройства сохраните код в разделе «Устройства». Без кода потребуется личная проверка у организатора.",
                 "Выйти",
                 () => c.logout(),
               );
@@ -3353,7 +3358,7 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
       )}
       {page === "6" && (
         <>
-          <p>Файлы хранятся на Mac организатора. До 50 МБ на файл.</p>
+          <p>{c.hosted?"Файлы хранятся на сервере чата. До 50 МБ на файл.":"Файлы хранятся на Mac организатора. До 50 МБ на файл."}</p>
           <UploadsList/>
           <p>В очереди · {c.queue.length}</p>
           {c.memoryOnly && <p>Черновики и очередь хранятся только до закрытия вкладки.</p>}
@@ -3405,8 +3410,7 @@ function SettingsPage({ page, back }: { page: string; back: () => void }) {
             Проверить соединение
           </button>
           <p>
-            Mac организатора должен быть включён. Сверьте Wi-Fi, VLAN, VPN,
-            изоляцию клиентов и брандмауэр. Закрепите IP в DHCP.
+            {c.hosted?"Чат работает через интернет. Соединение защищено HTTPS. Сквозного шифрования нет, администратор сервера имеет доступ к данным.":"Mac организатора должен быть включён. Сверьте Wi-Fi, VLAN, VPN, изоляцию клиентов и брандмауэр. Закрепите IP в DHCP."}
           </p>
         </>
       )}
@@ -3492,6 +3496,7 @@ function App() {
   effect(() => {
     if (!c.me) return;
     const clearInvitation = () => {
+      if (c.hosted && captureEntry()) {forgetEntry();say("Здесь уже открыт профиль. Приглашение не использовано.");return}
       if (!linking(location.hash)) return;
       const hint = loginHint(location.hash);
       const active = c.user(c.me).nick;
@@ -3723,7 +3728,12 @@ function App() {
         >
           {c.status !== "В сети" && <ConnectionBar />}
           {messageLinks.banner}
-          {q?.link ? (
+          {c.hosted ? (q ?
+            <div className="notice accessNotice">
+              <button type="button" disabled={!c.connected} onClick={()=>sheet(<AccessQueue close={close}/>)}>
+                <UserRoundPlus size={17}/><span>{q.link?"Вход в ваш профиль":q.assisted?"Возврат доступа":"Заявки на вход"} · {c.tickets.length}</span> <ChevronRight size={16}/>
+              </button>
+            </div> : <KeyHint key={c.key}/>) : q?.link ? (
             <div className="notice linkNotice">
               Запрос на вход в ваш профиль
               <button disabled={!c.connected} onClick={() => sheet(<Invite device />)}>
@@ -3751,6 +3761,7 @@ function App() {
             <aside>
               <div className="brand">
                 <Logo />
+                {c.hosted&&<Btn icon={UserRoundPlus} label="Пригласить друга" on={()=>sheet(<Invite/>)}/>}
                 <ScheduledButton open={() => {
                   c.tip = "";
                   sheet(<ScheduleOverview close={close} avatar={r => <Avatar room={r} size={40} />} />);
